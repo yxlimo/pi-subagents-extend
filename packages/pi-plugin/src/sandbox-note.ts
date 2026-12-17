@@ -66,12 +66,12 @@ function isLockFile(path: string): boolean {
  * 补在网络失败结果后面的提示；不该补时返回 undefined。
  *
  * @param text bash 工具结果的纯文本
- * @param offline 这条命令是否在无网沙箱里跑的（`bash.network !== true`）
+ * @param offline 这条命令是否在无网沙箱里跑的（显式 `bash.network === false`）
  */
 export function networkFailureNote(text: string, offline: boolean): string | undefined {
 	if (!offline || !text || text.includes(MARK)) return undefined
 	if (!NETWORK_FAILURES.some((pattern) => pattern.test(text))) return undefined
-	return `${MARK} the network is off per the parent's bindings — a permission, not a broken machine. Retrying will fail the same way; use contact_supervisor to ask for "network": true.`
+	return `${MARK} the network is off per the parent's bindings (explicit bash.network: false) — a permission, not a broken machine. Retrying will fail the same way; use contact_supervisor to ask for "network": true.`
 }
 
 /**

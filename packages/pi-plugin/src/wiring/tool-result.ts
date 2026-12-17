@@ -30,7 +30,7 @@ export function annotateToolResult(w: Wiring, event: ToolResultEvent): ToolResul
 	const isBash = event.toolName === "bash";
 	if (w.probe && isBash) w.probe.noteBashResult(text, event.toolCallId);
 	// bash 没开时命令根本没跑，别去解释它的结果。
-	const offline = w.policy.bash !== undefined && w.policy.bash.network !== true;
+	const offline = w.policy.bash !== undefined && w.policy.bash.network === false;
 	const ran = w.sandboxSpecs.get(event.toolCallId);
 	if (ran) {
 		// 内核有没有看到写：探针的「写活动」只有这一个来源（bash 命令不再自带读写身份）。

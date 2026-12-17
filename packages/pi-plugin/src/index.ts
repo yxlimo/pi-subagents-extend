@@ -26,7 +26,7 @@
  *   放行，否则拒绝；readOnly 时 edit / write 一律拒绝（走写预算，出路是回报告）
  * - bash：默认拒绝。bindings 里写 bash.allow（命令前缀白名单，如 "pnpm run typecheck"）
  *   后，只有命中白名单的命令放行，并且改写成交给沙箱 helper 执行：读写范围由
- *   Landlock 强制（内核 ABI 7 起），网络默认断（bash.network 可开）：断网时连
+ *   Landlock 强制（内核 ABI 7 起），网络默认开（只有显式 `bash.network: false` 才断）：断网时连
  *   UDP/DNS 一起断，靠私有网络命名空间 + 盖掉解析器套接字；可写面只有写范围覆盖到的路径、
  *   git 真正要写的目录与 bash.writablePaths，防止用 shell 绕过范围去改文件
  *   读面不收紧（工具链在 /nix/store，收窄读根会打死所有命令）；另加一条路径引导：

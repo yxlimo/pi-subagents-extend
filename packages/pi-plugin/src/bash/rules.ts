@@ -24,7 +24,7 @@ import { RE_PREFIX, tokens } from "./tokens.ts";
 export interface BashRule {
 	/** 白名单：只回答「这条命令能不能跑」。写不写由沙箱的目录授权决定，不在这里判。 */
 	allow: string[];
-	/** 允许网络（默认关闭，沙箱内使用私有网络命名空间）。 */
+	/** 允许网络（默认开启；只有显式 `false` 才关闭，沙箱内使用私有网络命名空间）。 */
 	network: boolean;
 	/**
 	 * 额外给予写权限的路径（绝对路径、`~` 开头或相对 cwd）。
@@ -122,7 +122,7 @@ export function parseBashRule(raw: unknown): BashRule | undefined {
 	if (allow.length === 0) return undefined;
 	return {
 		allow,
-		network: cfg.network === true,
+		network: cfg.network !== false,
 		writablePaths: stringList(cfg.writablePaths),
 		env: stringMap(cfg.env),
 		scratchPaths: cfg.scratchPaths === false ? false : stringList(cfg.scratchPaths),

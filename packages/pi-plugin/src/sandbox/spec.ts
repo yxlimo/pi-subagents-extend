@@ -211,7 +211,7 @@ export function buildSpec(
 		// 字段的 spec 仍能被旧版 helper 解开（它 deny_unknown_fields）。
 		...(scratch === CONVENTIONAL_TMP ? {} : { tmp: scratch }),
 		write: kept,
-		offline: rule.network !== true,
+		offline: rule.network === false,
 		// 观察目录也只在需要时出现，理由同下面一条：旧版 helper 见到未知键会拒掉整份 spec。
 		// helper 把观察结果写在 `<spec>.observe` 里，所以这里不需要携带结果路径。
 		...(watchRoots?.length ? { watch: watchRoots } : {}),

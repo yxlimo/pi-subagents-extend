@@ -51,9 +51,10 @@ systemPromptMode: append
 # subagentOnlyExtensions: — only if you dispatch async: false, see below
 extend:
   # Runs in the child session BEFORE the sandbox is applied — the only moment
-  # dependencies can be installed, because a fresh worktree holds tracked files
-  # only and the sandbox has no network. See Step 2b; skipping it is what makes a
-  # task sit there for half an hour with nothing on stdout.
+  # dependencies can be installed before any sandbox restriction, because a fresh
+  # worktree holds tracked files only and a role or dispatch may run the sandbox
+  # offline (`bash.network: false`). See Step 2b; skipping it is what makes a task
+  # sit there for half an hour with nothing on stdout.
   setup:
     preExec: pnpm install --frozen-lockfile
   permissions:
@@ -108,7 +109,8 @@ place dependencies can come from. A fresh worktree carries tracked files only. p
 repository root's `node_modules` into it, so a single-package repo is usually fine — but a workspace
 package's own `node_modules` (what `pnpm run` in `web/`, `packages/ui/` … checks) is not there.
 
-Skipping the prepare step does not fail. It hangs. Measured in a real worktree of a pnpm workspace,
+When the sandbox is offline (`bash.network: false`), skipping the prepare step does not fail. It
+hangs. Measured in a real worktree of a pnpm workspace,
 with `mise run test:web` allowlisted:
 
 ```text
@@ -123,21 +125,21 @@ pnpm decides the dependencies are stale, tries to install them, fails DNS per pa
 because nothing has failed yet. Tool-side switches do not rescue it: `MISE_OFFLINE=1`,
 `npm_config_offline=true`, `npm_config_fetch_retries=0` and
 `npm_config_verify_deps_before_run_install=false` were each measured against that hang, and each one
-still hung. The network is gone and the tool will keep asking for it, so the dependencies have to be
-on disk before the sandbox comes up.
+still hung. When the sandbox is offline (`bash.network: false`), the network is gone and the tool
+will keep asking for it, so the dependencies have to be on disk before the sandbox comes up.
 
 | Repository | `setup.preExec` |
 | --- | --- |
 | pnpm workspace | `pnpm install --frozen-lockfile` |
 | npm / yarn | `npm ci` or `yarn install --frozen-lockfile` |
 | pins its toolchain with mise | `mise install && pnpm install --frozen-lockfile` — mise's own downloads need the network too, and it resolves them on every invocation |
-| dependencies already exist in the main checkout | install them for real — `pnpm install --frozen-lockfile --prefer-offline` is 0.2s against a warm store — and **do not symlink** the main checkout's `node_modules` into the worktree. Measured: pnpm 12's `verify-deps-before-run` judges a symlinked `node_modules` as stale, so the first gate that runs through pnpm attempts an install, and with no network each package's fetch is retried a minute later — a dispatch sat there half an hour with nothing on stdout. The path nudge is the second reason: it resolves a path token by its real target, so `node node_modules/…/tsc.js` is refused as outside the task tree even though `node_modules` is granted writable. |
+| dependencies already exist in the main checkout | install them for real — `pnpm install --frozen-lockfile --prefer-offline` is 0.2s against a warm store — and **do not symlink** the main checkout's `node_modules` into the worktree. Measured: pnpm 12's `verify-deps-before-run` judges a symlinked `node_modules` as stale, so the first gate that runs through pnpm attempts an install, and with an offline sandbox each package's fetch is retried a minute later — a dispatch sat there half an hour with nothing on stdout. The path nudge is the second reason: it resolves a path token by its real target, so `node node_modules/…/tsc.js` is refused as outside the task tree even though `node_modules` is granted writable. |
 
 It runs once per session, so this is paid once, and its output goes to the child's session — a failed
 install is visible instead of silent. Two limits: preExec runs unsandboxed, so keep it to bootstrap
 commands and not the task itself; and anything that must download at *run* time (a package manager in
-`bash.allow`, an e2e suite that fetches a browser) needs `bash.network: true`, because by then the
-sandbox is up and the network is gone.
+`bash.allow`, an e2e suite that fetches a browser) needs the network left on — it is on by default,
+and only an explicit `bash.network: false` turns it off.
 
 ## Step 2c: name the one file the child must produce
 
@@ -187,7 +189,7 @@ Everything lives under `extend.permissions`, except `worktree` which is a siblin
 | `budgets.writeDeny` | same for write refusals | `2` | keep it low: a role that keeps trying to write outside its area is not going to succeed |
 | `bash.allow` | the commands it may run | empty = bash refused | matching rules are in [Step 4](#step-4-bash-what-matches-and-what-the-sandbox-stops-anyway) |
 | `bash.deny` | commands refused no matter what | empty | a union floor: no dispatch can lift an entry, and it has no cross-file reuse |
-| `bash.network` | outbound network for commands | `false` | the sandbox cuts packets; a command that dials out hangs rather than failing fast |
+| `bash.network` | outbound network for commands | `true` | set `false` to cut the network; then a command that dials out hangs rather than failing fast |
 | `worktree` | the dispatch default for `worktree` | not set = the dispatch decides | fills a missing value only; an explicit `false` in the dispatch wins |
 
 `scope` may be omitted for a role that does not know a task's paths: file access is then refused entirely and the bash allowlist still applies, so a forgotten binding fails loudly on the first read rather than silently permitting everything.
@@ -221,7 +223,7 @@ What that means when you write a role:
 **`bash.allow` decides whether a command may run, not what it may write.** There is no command read/write classification: `mise`, `make`, `just`, project scripts and package managers all run under the same Landlock rules. A task with a write grant gets the write scope, git's own directories, `node_modules`, the detected artefact directories and `bash.writablePaths` writable. With no write configuration the sandbox gets no writable path at all. A write outside that set is refused by the kernel while the command runs, and the failed result says `[sandbox] <path> is outside the writes the parent granted (<granted paths>) — a permission, not a filesystem fault`, pointing at `writablePaths` or a wider write scope.
 A write that lands in one of those paths still needs the command itself to be in `bash.allow`: the grant says where a process may write, not that it may run. mise's own state directory is pointed inside the sandbox (when the worktree has a `mise.toml`), so a task that writes state does not write it to the host — and the tool install directory is not granted either, so `mise` may run the tasks but cannot install a tool. Install tools from the parent session.
 
-**Network is cut structurally.** Only listed network tools are refused up front (a refusal is friendlier than a hang); anything else that dials out — including a `mise` task — has its packets dropped inside the namespace, so it hangs or times out rather than telling you it was the network.
+**Network is on by default and cut structurally only with `bash.network: false`.** Then only listed network tools are refused up front (a refusal is friendlier than a hang); anything else that dials out — including a `mise` task — has its packets dropped inside the namespace, so it hangs or times out rather than telling you it was the network.
 
 **The deny floor is copied into every md.** Nine entries, identical in each role that has bash: history rewrites (`commit`, `push`, `rebase`, `merge`, `reset`, `clean`, `checkout`, `restore`) and `rm -rf`. There is no `include`, no `extends`, no project-level floor file: the role md is the only place a default can live, and `deny` is the one field a dispatch cannot lift. Copy the block verbatim into every role that has bash; the list is short enough to keep nine copies honest, and a role that loses an entry is one that can commit or push.
 
@@ -260,7 +262,7 @@ Per file: add `extend.permissions`, delete `tools:`, switch `systemPromptMode` t
 | `declares tools: …,edit,… but an extension … replaced the tools` | `tools:` pinned a name this host does not register | delete `tools:` |
 | Two role mds are candidates / no role selected | two md bodies share their opening text, and the tag was not matched | make the bodies distinct, or keep `systemPromptMode: append` and no `tools:` |
 | Writes fail with `EACCES` | the path is outside the write scope, `bash.writablePaths` and the artefact directories, or the task has no write configuration at all | widen `writeScope` / the role's `write`, name `writablePaths`, or deliver a report instead |
-| A task hangs with nothing on stdout; stderr says `Will retry in 1m` | dependencies were never installed before the sandbox came up, so pnpm/npm decided to install them and has no network | move the install into `setup.preExec` — [Step 2b](#step-2b-install-dependencies-in-setuppreexec) |
+| A task hangs with nothing on stdout; stderr says `Will retry in 1m` | dependencies were never installed before the sandbox came up, so pnpm/npm decided to install them and the sandbox is offline (`bash.network: false`) | move the install into `setup.preExec` — [Step 2b](#step-2b-install-dependencies-in-setuppreexec) |
 
 ## Parent-side dispatch template
 

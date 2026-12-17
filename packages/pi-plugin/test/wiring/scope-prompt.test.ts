@@ -54,7 +54,7 @@ console.log("pi-subagents-extend scope prompt wiring")
     assert.match(text, /^- Read: src\/\*\*$/m, "the child sees the md's read scope")
     // 写范围 = md 的 write globs + 绝对写授权（这里就是交付物那个真实文件），所以只断言前缀。
     assert.match(text, /^- Write: docs\/\*\*, /m, "the child sees the md's write scope")
-    assert.match(text, /^- Bash: 2 allowed commands, network off$/m, "the child sees the bash allow count")
+    assert.match(text, /^- Bash: 2 allowed commands, network on$/m, "the child sees the bash allow count")
     assert.match(text, /^- Allowed commands: git status, rg$/m, "the child sees the allow list")
     assert.match(text, /^- Always refused: git push$/m, "the child sees the hard deny list")
     assert.ok(

@@ -9,16 +9,17 @@
 // 断言在临时工程还活着的时候跑（withSandbox 的回调里），跑完才清理：
 // 「盘上有没有那个文件」是这套用例的主要判据，先删盘再断言等于什么都没测。
 //
-// 三个用例（fixture 与套件一一对应）：
+// 四个用例（fixture 与套件一一对应）：
 //   1. bash-write-ok          授权内的写命令真的写进盘
 //   2. bash-write-outside     授权外的写不落盘，结果点名 [sandbox] 授权
-//   3. bash-network           网络命令在 spawn 前被拒，绝不挂住
+//   3. bash-network           显式 network:false 时，网络命令在 spawn 前被拒，绝不挂住
+//   4. bash-network-default   省略 network 时默认在线，本地 ./curl 脚本可被允许并真实执行
 //
 //   单独跑：node test/e2e-bash.test.ts（包目录内）
 //   PI_MOCK_KEEP=1 ...       保留临时工程，便于翻会话记录
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadMockFixture } from "../mock-fixture.ts";
@@ -59,6 +60,10 @@ function makeProject(): string {
 	writeFileSync(join(root, "seed.txt"), SEED);
 	mkdirSync(join(root, "out"), { recursive: true });
 	mkdirSync(join(root, "blocked"), { recursive: true });
+	// Fake curl for the default-network e2e case (bash-network-default.yaml): prints a marker,
+	// does not touch the network, and is allowlisted as "./curl".
+	writeFileSync(join(root, "curl"), "#!/bin/sh\necho FAKE_CURL_MARKER\n");
+	chmodSync(join(root, "curl"), 0o755);
 	return root;
 }
 
@@ -243,13 +248,13 @@ await withSandbox({ fixture: "bash-write-outside.yaml", bindings: bashPolicy({ a
 });
 
 
-// 4. 网络命令快速失败而不是挂住。离线沙箱是裸 netns：包被丢而不是被拒，
-//    curl 一旦真被 spawn 就没有任何输出地挂到超时。插件按名单在 spawn 前
-//    拒掉它；整条用例的墙钟远小于会话超时——挂住本身就是本用例的失败判据。
+// 3. 显式关闭网络（network: false）时网络命令快速失败而不是挂住。离线沙箱是裸 netns：
+//    包被丢而不是被拒，curl 一旦真被 spawn 就没有任何输出地挂到超时。插件按名单在
+//    spawn 前拒掉它；整条用例的墙钟远小于会话超时——挂住本身就是本用例的失败判据。
 {
 	const budget = 20_000; // 比默认会话超时短：真挂住时 20s 就大声失败。
 	await withSandbox(
-		{ fixture: "bash-network.yaml", bindings: bashPolicy({ allow: ["curl"] }), timeoutMs: budget },
+		{ fixture: "bash-network.yaml", bindings: bashPolicy({ allow: ["curl"], network: false }), timeoutMs: budget },
 		(run) => {
 			const result = bashResult(run);
 			assert.match(
@@ -277,4 +282,32 @@ await withSandbox({ fixture: "bash-write-outside.yaml", bindings: bashPolicy({ a
 	);
 }
 
-console.log("pi-subagents-extend bash 沙箱端到端测试通过（3 项）");
+// 4. 省略 network 时默认在线：本地脚本 ./curl 能被允许并真实执行。
+{
+	const budget = 20_000;
+	await withSandbox(
+		{ fixture: "bash-network-default.yaml", bindings: bashPolicy({ allow: ["./curl"] }), timeoutMs: budget },
+		(run) => {
+			const result = bashResult(run);
+			assert.equal(
+				result.text.includes("would hang here rather than fail"),
+				false,
+				`omitting network must not trigger the pre-spawn network refusal; got: ${JSON.stringify(result.text.slice(0, 400))} stderr: ${run.stderr.slice(-500)}`,
+			);
+			assert.match(
+				result.text,
+				/FAKE_CURL_MARKER/,
+				`the local ./curl script must run and print its marker under the default-online behavior; got: ${JSON.stringify(result.text.slice(0, 400))} stderr: ${run.stderr.slice(-500)}`,
+			);
+			assert.equal(
+				/\[sandbox\].*outside the writes the parent granted|not in the allowlist/.test(result.text),
+				false,
+				`the allowed local command should not be rejected by policy; got: ${JSON.stringify(result.text.slice(0, 400))} stderr: ${run.stderr.slice(-500)}`,
+			);
+			assert.equal(run.consumed, 2, "the run continued past the executed command");
+			console.log(`  ok   省略 network 时默认在线，./curl 脚本执行并输出 FAKE_CURL_MARKER（${run.elapsedMs} ms）`);
+		},
+	);
+}
+
+console.log("pi-subagents-extend bash 沙箱端到端测试通过（4 项）");

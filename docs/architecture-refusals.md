@@ -268,7 +268,7 @@ that cannot start working. Both apply **only when the command actually failed** 
 *output* mentions `EACCES` is annotated: measured on a subagent running `git diff`, whose own patch
 contained such a string and came back carrying "this is outside the writes the parent granted".
 
-`bash.network` off, `requiresNetwork` in `src/bash/network.ts` names a fixed list of programs and subcommands that only make sense with a round
+`bash.network` explicit off (`network: false`), `requiresNetwork` in `src/bash/network.ts` names a fixed list of programs and subcommands that only make sense with a round
 trip: `curl`, `wget`, the netcat family, `telnet`, `ssh`/`scp`/`sftp`, the DNS and host-reachability
 probes, `gh`, `docker pull|push|login`, `npm|pnpm|yarn publish`, and `git clone|fetch|pull|push|ls-remote`
 plus `git remote update` and `git submodule update --remote`. The check runs after the allowlist and
@@ -299,7 +299,7 @@ worth, so the boundary is accepted and documented rather than parsed. The way ou
 below remains as a fallback for network failures the list does not cover.
 Looking past path prefixes has the same cost: `foo/curl`, `./curl` and `curl/` all count as curl even when they name a local file, because resolving the actual executable costs more than this pre-spawn guidance is worth.
 
-**Network.** When the command ran offline and failed on the network (`ENETUNREACH`, `EAI_AGAIN`,
+**Network.** When the command ran with the network explicitly off (`bash.network: false`) and failed on the network (`ENETUNREACH`, `EAI_AGAIN`,
 `ENOTFOUND`, a resolve failure), a one-line `[sandbox]` note says the network is off per the
 parent's bindings, that this is a permission rather than a broken machine, that retrying will fail
 the same way, and that `contact_supervisor` asking for `"network": true` is the way out. A raw

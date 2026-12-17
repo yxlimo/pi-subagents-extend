@@ -116,7 +116,7 @@ import "../support.ts"
 
 // 281. A role md that only repeats a default must not be named as a source layer.
 //      Filling a field the payload left out is not the same as changing the outcome: an
-//      bash: { network: false } parses to the same policy as no bash block
+//      explicit `bash: { network: true }` parses to the same policy as no bash block
 //      at all, so the refusal's source must stay the payload alone — the md is not where
 //      the parent can fix anything. An md that does change the parsed policy must keep
 //      being named, so the pair of directions in one case is the point.
@@ -126,7 +126,7 @@ import "../support.ts"
   const md = writeAgentMd({
     cwd: proj,
     role: "repeat-default",
-    extend: { permissions: { bash: { network: false } } },
+    extend: { permissions: { bash: { network: true } } },
   })
   const run = await childRun({
     cwd: proj,
