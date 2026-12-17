@@ -181,6 +181,14 @@ import {
 	assert.deepEqual(rule.allow, ["git status"], "allow is its own column")
 	assert.deepEqual(rule.deny, ["rm -rf /"], "deny is read as deny")
 	assert.equal(rule.network, true, "network is read as network")
+
+	// 省略 network 时默认联网；只有显式 false 才关闭。
+	const defaultOnline = parseBashRule({ allow: ["git status"] })
+	assert.ok(defaultOnline, "a rule without network parses")
+	assert.equal(defaultOnline.network, true, "omitted network defaults to online")
+	const explicitOffline = parseBashRule({ allow: ["git status"], network: false })
+	assert.ok(explicitOffline, "a rule with explicit network:false parses")
+	assert.equal(explicitOffline.network, false, "explicit network:false keeps the sandbox offline")
 	console.log("  ok   parseBashRule reads the allow, deny and network columns")
 }
 

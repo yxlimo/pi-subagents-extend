@@ -1,0 +1,17 @@
+# Case 4: network is not set => default online; a local "curl" script is allowed and executed.
+# Omitting network must not be refused pre-spawn by the network guard. The e2e harness
+# creates an executable ./curl that prints a marker, so the tool result contains the marker
+# and does not contain the old pre-spawn refusal text "would hang here rather than fail".
+name: bash-network-default
+sessions:
+  - name: bash-network-default
+    when:
+      systemPromptContains: "a coding agent harness"
+    turns:
+      - reply:
+          calls:
+            - name: bash
+              args:
+                command: "./curl http://example.invalid/"
+      - reply:
+          text: "DONE"

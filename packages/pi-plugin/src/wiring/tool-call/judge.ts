@@ -473,16 +473,16 @@ export const judgeToolCall = async ({
 				`pi-subagents-extend: "${foreign}" is outside the working tree (source: ${w.policy.source}). This is a path nudge, not a wall: the command runs in ${cwd}, and a file outside it is not yours to read — say what you need from it instead.\nWorking tree: ${cwd}`,
 			);
 		}
-		// 离线时网络是裸 netns：包被丢弃而不是被拒绝，curl 这类命令没有输出也没有错误，
-		// 事后注解等不到触发文本，只能挂到超时。所以在 spawn 之前按名单拒掉确定要往返的
-		// 工具；名单只收确定项，拿不准的一律放行（引导，不是沙箱边界）。
-		if (rule.network !== true) {
+		// 只有显式离线（bash.network: false）时网络才是裸 netns：包被丢弃而不是被拒绝，curl 这类命令
+		// 没有输出也没有错误，事后注解等不到触发文本，只能挂到超时。所以在 spawn 之前按名单拒掉
+		// 确定要往返的工具；名单只收确定项，拿不准的一律放行（引导，不是沙箱边界）。
+		if (rule.network === false) {
 			for (const segment of segments) {
 				const networkTool = requiresNetwork(segment);
 				if (!networkTool) continue;
 				return bail(
 					w,
-					`pi-subagents-extend: the network is off per the parent's bindings — a permission, not a broken machine. \`${networkTool}\` would hang here rather than fail (packets are dropped, not refused). Ask the parent via contact_supervisor for "network": true.\n(source: ${w.policy.source})`,
+					`pi-subagents-extend: the network is off per the parent's bindings (bash.network: false) — a permission, not a broken machine. \`${networkTool}\` would hang here rather than fail (packets are dropped, not refused). Ask the parent via contact_supervisor to drop the explicit false (set "network": true or omit it).\n(source: ${w.policy.source})`,
 				);
 			}
 		}

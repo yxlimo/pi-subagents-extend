@@ -216,11 +216,31 @@ if (described?.landlock?.supported) {
   )
 
   const offlineHandler = await handler({
-    bindings: JSON.stringify({ "pi-subagents-extend/1": { scope: ["**"], writeScope: ["**"], bash: { allow: ["sh netprobe.sh"] } } }),
+    bindings: JSON.stringify({
+      "pi-subagents-extend/1": {
+        scope: ["**"],
+        writeScope: ["**"],
+        bash: { allow: ["sh netprobe.sh"], network: false },
+      },
+    }),
   })
   const input = { command: "sh netprobe.sh" }
   assert.equal(await offlineHandler.call("bash", input), undefined, "the probe is allowlisted")
-  assert.equal(specOf(input.command).offline, true, "bash is offline by default")
+  assert.equal(specOf(input.command).offline, true, "explicit bash.network: false makes the sandbox offline")
+
+  // 默认（省略 network）是联网：不该被当成离线。
+  const defaultOnline = await handler({
+    bindings: JSON.stringify({ "pi-subagents-extend/1": { scope: ["**"], writeScope: ["**"], bash: { allow: ["sh netprobe.sh"] } } }),
+  })
+  const defaultInput = { command: "sh netprobe.sh" }
+  assert.equal(await defaultOnline.call("bash", defaultInput), undefined, "the probe is allowlisted by default")
+  assert.equal(specOf(defaultInput.command).offline, false, "omitted network defaults to online")
+  assert.equal(
+    await defaultOnline.result("bash", "Error: connect ENETUNREACH 1.1.1.1:80"),
+    undefined,
+    "an omitted-network (online) session is not annotated for a network failure",
+  )
+  defaultOnline.restore()
 
   if (liveSandbox) {
     const exec = spawnSync("/bin/sh", ["-c", input.command], { cwd: workdir, encoding: "utf8" })
@@ -233,6 +253,7 @@ if (described?.landlock?.supported) {
     const note = typeof noted?.content === "string" ? noted.content : (noted?.content?.at(-1)?.text ?? "")
     assert.match(note, /\[sandbox\]/u, "the failure is annotated so it can be recognised")
     assert.match(note, /off per the parent/u, "it names the cause")
+    assert.match(note, /explicit bash\.network: false/u, "it says the network was explicitly disabled")
     assert.match(note, /not a broken machine/u, "it says this is not an environment fault")
     assert.match(note, /contact_supervisor/u, "it says which channel can widen the grant")
     assert.match(note, /"network": true/u, "it names what the parent would have to grant")

@@ -124,7 +124,7 @@ function requiresNetworkOf(command: string): string | null {
 				scope: ["."],
 				maxDenies: 0,
 				writeScope: ["."],
-				bash: { allow: ["curl", "git fetch", "pnpm install", "git status", "rg"] },
+				bash: { allow: ["curl", "git fetch", "pnpm install", "git status", "rg"], network: false },
 			},
 		}),
 	})
@@ -132,6 +132,7 @@ function requiresNetworkOf(command: string): string | null {
 	assert.equal(denied?.block, true, "an offline curl is refused before the helper starts")
 	const text = String(denied?.reason ?? "")
 	assert.match(text, /the network is off per the parent's bindings/, "it names the cause")
+	assert.match(text, /bash\.network: false/, "it says the network was explicitly disabled")
 	assert.match(text, /`curl` would hang here rather than fail/, "it names the tool that would hang")
 	assert.match(text, /packets are dropped, not refused/, "it says why there is no failure text to annotate")
 	assert.match(text, /contact_supervisor/, "it names the escalation channel")
@@ -146,7 +147,7 @@ function requiresNetworkOf(command: string): string | null {
 	assert.equal(requiresNetworkOf("git fetch origin"), "git fetch", "the matcher names the subcommand")
 	const h = await handler({
 		bindings: JSON.stringify({
-			"pi-subagents-extend/1": { scope: ["."], writeScope: ["."], maxDenies: 0, bash: { allow: ["git fetch"] } },
+			"pi-subagents-extend/1": { scope: ["."], writeScope: ["."], maxDenies: 0, bash: { allow: ["git fetch"], network: false } },
 		}),
 	})
 	const denied = await h.call("bash", { command: "git fetch origin" })
@@ -156,18 +157,18 @@ function requiresNetworkOf(command: string): string | null {
 	console.log("  ok   离线 git fetch 事前被拒，点名到子命令")
 }
 
-// 158. 拒绝条件是离线，不是「这条命令看起来像网络」：network: true 必须放行到 helper。
+// 158. 默认（省略 network）就是联网：显式开关不是前提，省略也必须放行到 helper。
 {
 	const input = { command: "curl https://example.com" }
 	const h = await handler({
 		bindings: JSON.stringify({
-			"pi-subagents-extend/1": { scope: ["."], bash: { allow: ["curl"], network: true } },
+			"pi-subagents-extend/1": { scope: ["."], bash: { allow: ["curl"] } },
 		}),
 	})
-	assert.equal(await h.call("bash", input), undefined, "an online session still allows curl")
-	assert.equal(specOf(input.command).offline, false, "the spec keeps the network on")
+	assert.equal(await h.call("bash", input), undefined, "an online-by-default session allows curl")
+	assert.equal(specOf(input.command).offline, false, "omitted network defaults to online")
 	h.restore()
-	console.log("  ok   network: true 时 curl 放行到 helper")
+	console.log("  ok   省略 network 默认联网，curl 放行到 helper")
 }
 
 // 159. `pnpm install` / `npm ci` / `cargo fetch` 不是这一层的目标：离线也能从缓存工作，
@@ -181,7 +182,7 @@ function requiresNetworkOf(command: string): string | null {
 			"pi-subagents-extend/1": {
 				scope: ["."],
 				writeScope: ["."],
-				bash: { allow: ["pnpm install", "npm ci", "cargo fetch", "npm run build", "pnpm --dir packages/pi-plugin run typecheck"] },
+				bash: { allow: ["pnpm install", "npm ci", "cargo fetch", "npm run build", "pnpm --dir packages/pi-plugin run typecheck"], network: false },
 			},
 		}),
 	})
@@ -198,7 +199,7 @@ function requiresNetworkOf(command: string): string | null {
 	assert.equal(requiresNetworkOf("rg foo ."), null, "rg is local")
 	const h = await handler({
 		bindings: JSON.stringify({
-			"pi-subagents-extend/1": { scope: ["."], bash: { allow: ["git status", "rg"] } },
+			"pi-subagents-extend/1": { scope: ["."], bash: { allow: ["git status", "rg"], network: false } },
 		}),
 	})
 	assert.equal(await h.call("bash", { command: "git status" }), undefined, "git status still runs")
@@ -212,7 +213,7 @@ function requiresNetworkOf(command: string): string | null {
 	assert.equal(requiresNetworkOf("FOO=1 curl https://x"), "curl", "leading assignments are stripped")
 	const h = await handler({
 		bindings: JSON.stringify({
-			"pi-subagents-extend/1": { scope: ["."], maxDenies: 0, bash: { allow: ["curl"] } },
+			"pi-subagents-extend/1": { scope: ["."], maxDenies: 0, bash: { allow: ["curl"], network: false } },
 		}),
 	})
 	const denied = await h.call("bash", { command: "FOO=1 curl https://x" })
@@ -238,7 +239,7 @@ function requiresNetworkOf(command: string): string | null {
 				scope: ["."],
 				maxDenies: 0,
 				writeScope: ["."],
-				bash: { allow: ["git remote -v", "git submodule update", "git remote update"] },
+				bash: { allow: ["git remote -v", "git submodule update", "git remote update"], network: false },
 			},
 		}),
 	})
@@ -261,7 +262,7 @@ function requiresNetworkOf(command: string): string | null {
 				scope: ["."],
 				maxDenies: 2,
 				maxWriteDenies: 2,
-				bash: { allow: ["curl"] },
+				bash: { allow: ["curl"], network: false },
 			},
 		}),
 	})
@@ -284,7 +285,7 @@ function requiresNetworkOf(command: string): string | null {
 				writeScope: ["src/**"],
 				maxDenies: 0,
 				maxWriteDenies: 2,
-				bash: { allow: ["curl"] },
+				bash: { allow: ["curl"], network: false },
 			},
 		}),
 	})
@@ -330,7 +331,7 @@ function requiresNetworkOf(command: string): string | null {
 				scope: ["."],
 				maxDenies: 0,
 				writeScope: ["."],
-				bash: { allow: ["git"] },
+				bash: { allow: ["git"], network: false },
 			},
 		}),
 	})
@@ -377,7 +378,7 @@ function requiresNetworkOf(command: string): string | null {
 			"pi-subagents-extend/1": {
 				scope: ["."],
 				maxDenies: 0,
-				bash: { allow: ["env", "git"] },
+				bash: { allow: ["env", "git"], network: false },
 			},
 		}),
 	})
@@ -402,7 +403,7 @@ function requiresNetworkOf(command: string): string | null {
 			"pi-subagents-extend/1": {
 				scope: ["."],
 				maxDenies: 0,
-				bash: { allow: ["curl"] },
+				bash: { allow: ["curl"], network: false },
 			},
 		}),
 	})
@@ -426,7 +427,7 @@ function requiresNetworkOf(command: string): string | null {
 			"pi-subagents-extend/1": {
 				scope: ["."],
 				maxDenies: 0,
-				bash: { allow: ["gh"] },
+				bash: { allow: ["gh"], network: false },
 			},
 		}),
 	})
@@ -439,7 +440,7 @@ function requiresNetworkOf(command: string): string | null {
 }
 
 // 168. 文档里写明的「接受的误拒」边界：解析 git remote 的 URL 与 nc 的目标主机代价大于收益，
-//      这两类仍按网络拒，不引入 URL/host 解析；需要时用更具体的写法或求 network: true。
+//      这两类仍按网络拒，不引入 URL/host 解析；需要时省略 network（默认在线）或显式 network: true。
 {
 	assert.equal(requiresNetworkOf("git push /local/path"), "git push", "a local push target is still judged")
 	assert.equal(requiresNetworkOf("nc -z localhost"), "nc", "a loopback probe is still judged")
@@ -459,7 +460,7 @@ function requiresNetworkOf(command: string): string | null {
 			"pi-subagents-extend/1": {
 				scope: ["."],
 				maxDenies: 0,
-				bash: { allow: ["curl"] },
+				bash: { allow: ["curl"], network: false },
 			},
 		}),
 	})

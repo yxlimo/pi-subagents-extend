@@ -148,7 +148,8 @@ zero, matching the bubblewrap defaults.
 
 ## Offline means "no route out"
 
-The network namespace starts empty; its loopback interface is brought up with
+Network is on by default (`bash.network: true`). Only an explicit `bash.network: false` builds this
+namespace. The network namespace starts empty; its loopback interface is brought up with
 `SIOCSIFFLAGS` and nothing else exists in it. There is no route, so a connection fails with
 `ENETUNREACH` and a name lookup with `EAI_AGAIN`. The `nscd` and `systemd-resolved` socket
 directories are shadowed with an empty tmpfs, because a unix socket crosses a network namespace —

@@ -181,7 +181,7 @@ import { restoreState } from "../support.ts"
     "only the scratch dir is writable by default",
   )
   assert.ok(spec.write.includes("/dev/null"), "the baseline devices stay writable, or 2>/dev/null fails")
-  assert.equal(spec.offline, true, "the command is offline by default")
+  assert.equal(spec.offline, false, "the command is online by default")
   assert.equal(spec.cwd, workdir, "the command keeps its working directory")
 
   const other = { command: "pnpm publish" }
