@@ -79,6 +79,7 @@ import type { EventHandler, Outcome, SessionContext } from "../types.ts"
       "pi-subagents-extend/1": {
         scope: ["src/**"],
         bash: false,
+        allowTools: ["some_tool"],
         tools: { constructor: { access: "write", path: "file" } },
       },
     }),

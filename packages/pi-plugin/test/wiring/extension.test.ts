@@ -48,12 +48,12 @@ import { restoreState } from "../support.ts"
   assert.equal(editOutside?.block, true, "out-of-scope write is blocked")
 
   const bash = await h.call("bash", { command: "cat /etc/passwd" })
-  assert.equal(bash?.block, true, "bash is always blocked")
+  assert.equal(bash, undefined, "bash without allow/deny lists is unrestricted")
   const codemode = await h.call("codemode", { code: "1" })
   assert.equal(codemode?.block, true, "codemode is always blocked")
 
   const unknown = await h.call("web_search", { query: "x" })
-  assert.equal(unknown?.block, true, "unknown tools fail closed")
+  assert.equal(unknown, undefined, "unknown tools are unrestricted when no tool list is configured")
 
   assert.equal(await h.call("structured_output", { result: {} }), undefined, "structured_output passes")
   assert.equal(await h.call("contact_supervisor", { message: "need a wider scope" }), undefined, "contact_supervisor is the report channel")
@@ -91,7 +91,7 @@ import { restoreState } from "../support.ts"
     bindings: JSON.stringify({ "pi-subagents-extend/1": { scope: ["src/**"], allowTools: ["todo_write"] } }),
   })
   assert.equal(await h.call("todo_write", { items: [] }), undefined, "allowTools entry passes")
-  const executor = await h.call("bash", { command: "ls" })
+  const executor = await h.call("codemode", { code: "1" })
   assert.equal(executor?.block, true, "allowTools cannot re-enable executors")
   h.restore()
   console.log("  ok   allowTools 放行点名工具，但执行器类仍拒绝")
@@ -204,18 +204,29 @@ import { restoreState } from "../support.ts"
   console.log("  ok   bash 白名单命中即放行并交给 helper 沙箱，其余拒绝")
 }
 
-// 13. bash without an allowlist stays closed, and the hint names the column that actually opens it.
-//     The message used to say "bash.read / bash.write" — the deprecated pair, one of which the md
-//     block rejects outright. A refusal that teaches a spelling the reader refuses is worse than no
-//     hint, so this pins `allow` and pins the absence of the legacy names.
+// 13. bash with neither allow nor deny is unrestricted: the command still runs under the sandbox helper.
 {
   const h = await handler({ bindings: JSON.stringify({ "pi-subagents-extend/1": { scope: ["src/**"] } }) })
-  const denied = await h.call("bash", { command: "pnpm test" })
-  assert.equal(denied?.block, true, "bash is denied when no allowlist is configured")
-  assert.match(denied.reason, /bash\.allow/, "denial names the column that opens it")
-  assert.doesNotMatch(denied.reason, /bash\.read|bash\.write/, "denial does not teach the legacy columns")
+  const input = { command: "pnpm test" }
+  const allowed = await h.call("bash", input)
+  assert.equal(allowed, undefined, "bash is unrestricted when no allowlist or denylist is configured")
+  assert.match(input.command, /pi-subagents-extend-helper/, "the unrestricted command still goes through the sandbox helper")
   h.restore()
-  console.log("  ok   没配 bash 白名单时 bash 仍然关闭，拒绝文案给出开法")
+  console.log("  ok   没配 bash allow/deny 时 bash 不设命令过滤，但仍走沙箱")
+}
+
+// 13b. bash with only deny is a pure blacklist; allow is not required.
+{
+  const h = await handler({
+    bindings: JSON.stringify({ "pi-subagents-extend/1": { scope: ["src/**"], bash: { deny: ["pnpm publish"] } } }),
+  })
+  const allowed = await h.call("bash", { command: "pnpm test" })
+  assert.equal(allowed, undefined, "a command outside the deny list runs without any allow list")
+  const denied = await h.call("bash", { command: "pnpm publish" })
+  assert.equal(denied?.block, true, "a command matching deny is blocked")
+  assert.match(String(denied?.reason), /command blocked by a deny entry/)
+  h.restore()
+  console.log("  ok   bash 只写 deny 时是纯黑名单")
 }
 
 // 14. write scope + network options, and a missing helper fails closed.

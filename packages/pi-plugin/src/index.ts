@@ -24,17 +24,18 @@
  * 生效时的规则：
  * - read / edit / write / grep / find / ls：解析 path（缺省为 cwd），命中范围
  *   放行，否则拒绝；readOnly 时 edit / write 一律拒绝（走写预算，出路是回报告）
- * - bash：默认拒绝。bindings 里写 bash.allow（命令前缀白名单，如 "pnpm run typecheck"）
- *   后，只有命中白名单的命令放行，并且改写成交给沙箱 helper 执行：读写范围由
- *   Landlock 强制（内核 ABI 7 起），网络默认开（只有显式 `bash.network: false` 才断）：断网时连
+ * - bash：`bash: false` 关闭；否则 allow/deny 列表都是可选的（都没写 = 不设命令过滤，
+ *   只写 deny = 纯黑名单，写 allow 就按白名单过滤）。放行的命令改写成交给沙箱 helper 执行：
+ *   读写范围由 Landlock 强制（内核 ABI 7 起），网络默认开（只有显式 `bash.network: false` 才断）：断网时连
  *   UDP/DNS 一起断，靠私有网络命名空间 + 盖掉解析器套接字；可写面只有写范围覆盖到的路径、
  *   git 真正要写的目录与 bash.writablePaths，防止用 shell 绕过范围去改文件
  *   读面不收紧（工具链在 /nix/store，收窄读根会打死所有命令）；另加一条路径引导：
  *   参数里看起来像路径的 token 按真实路径判，落在范围外就被点名拒绝，并指回去用 read 工具
  * - powershell / codemode：一律拒绝（没有路径可判，能绕过范围）
- * - structured_output / todo 与 allowTools 里列出的工具：放行（执行器类不可放行；
+ * - structured_output / todo 与运行时工具：放行（执行器类不可放行；
  *   todo 是会话运行时工具，只在停机闸门之后放行，也不豁免拒绝计数的归零）
- * - 其余未知工具：拒绝
+ * - allowTools / denyTools 都是可选的：都没写时非路径工具不设限；黑名单命中一律拒；
+ *   配了白名单则不在其中的工具拒
  *
  * 通配符：** 任意层目录；* 单层内任意字符；? 单个字符。纯路径 glob 额外匹配
  * 该目录自身与其下所有内容；"dir/**" 也匹配 "dir" 本身。
@@ -63,10 +64,9 @@ export { createOwnership, ownerTable, OWNER, type Ownership } from "./session-ow
  * 所以这里只报白名单本身，不再对整列下读写结论。
  */
 function permissionAllowColumn(rule: BashRule): string {
-	const entries = rule.allow.join(" | ") || "(none)";
+	const entries = rule.allowConfigured ? rule.allow.join(" | ") || "(none)" : "(all)";
 	return `bash allow: ${entries}`;
 }
-
 
 
 

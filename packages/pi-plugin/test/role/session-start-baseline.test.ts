@@ -280,16 +280,21 @@ import "../support.ts"
 // Phase 2: the single bash.allow column.
 
 
-// 213. parseBashRule takes the single allow column; a legacy-only config means no bash.
+// 213. parseBashRule treats omitted allow/deny as absent; explicit values are separated from absence.
 {
   const only = bashApi.parseBashRule({ allow: ["git status"] })
   assert.deepEqual(only?.allow, ["git status"], "allow populates allow")
+  assert.equal(only?.allowConfigured, true, "an allow list is configured")
 
-  assert.equal(bashApi.parseBashRule({ read: ["cat f"], write: ["rm f"] }), undefined, "legacy columns alone mean no bash")
+  const legacy = bashApi.parseBashRule({ read: ["cat f"], write: ["rm f"] })
+  assert.ok(legacy, "legacy columns are ignored, not an off switch")
+  assert.equal(legacy.allowConfigured, false, "legacy columns alone do not configure allow")
 
-  assert.equal(bashApi.parseBashRule({}), undefined, "an empty config means no bash")
-  assert.equal(bashApi.parseBashRule({ allow: [] }), undefined, "an explicitly empty allow is still no bash")
-  console.log("  ok   parseBashRule reads the single allow column")
+  assert.equal(bashApi.parseBashRule({})?.allowConfigured, false, "an empty config leaves allow unconfigured")
+  const emptyAllow = bashApi.parseBashRule({ allow: [] })
+  assert.equal(emptyAllow?.allowConfigured, true, "an explicitly empty allow is configured, not absent")
+  assert.deepEqual(emptyAllow?.allow, [], "and its list is empty")
+  console.log("  ok   parseBashRule distinguishes absent allow/deny from explicit empty lists")
 }
 
 

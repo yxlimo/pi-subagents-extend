@@ -32,7 +32,7 @@ import { handler, specOf, specPathOf, workdir, stateDir, ext } from "../harness.
   // 没开 bash 的会话不该被这条告警打扰。
   const noBash = await handler({
     cwd: workdir,
-    bindings: JSON.stringify({ "pi-subagents-extend/1": { scope: ["."] } }),
+    bindings: JSON.stringify({ "pi-subagents-extend/1": { scope: ["."], bash: false } }),
   })
   assert.doesNotMatch(noBash.ui.join("\n"), /sandbox helper/, "a session with bash off says nothing")
   noBash.restore()

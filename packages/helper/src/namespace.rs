@@ -445,7 +445,9 @@ fn unmount_quietly(target: &str) {
 fn mount_tmpfs(target: &Path) -> Result<(), String> {
     let source = std::ptr::null();
     let fstype = cstr("tmpfs");
-    let data = cstr("mode=1777,size=512m");
+    // Go build / pnpm / 测试产物会超过 512MiB；给足 4GiB，实际占用仍按页分配，
+    // 且每次 bash 调用的私有 tmpfs 退出后即释放。
+    let data = cstr("mode=1777,size=4g");
     let flags = libc::MS_NOSUID | libc::MS_NODEV;
     let rc = unsafe {
         libc::mount(

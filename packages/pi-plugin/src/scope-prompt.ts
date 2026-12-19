@@ -15,7 +15,7 @@ export interface ScopeSummary {
 	absoluteRead?: string[];
 	/** 写范围：policy.writeGlobs 与 policy.absoluteWrite 合并；空数组表示没有写授权。 */
 	write: string[];
-	bash?: { allow: string[]; deny: string[]; network: boolean; writablePaths: string[] };
+	bash?: { allow: string[]; allowConfigured: boolean; deny: string[]; network: boolean; writablePaths: string[] };
 	budgets: { deny: number; write: number };
 	deliverable?: { short: string; target: string };
 }
@@ -37,10 +37,15 @@ export function scopeText(summary: ScopeSummary): string {
 	lines.push(`- Write: ${summary.write.length > 0 ? summary.write.join(", ") : "nothing — this task is read-only"}`);
 
 	if (summary.bash) {
-		lines.push(
-			`- Bash: ${summary.bash.allow.length} allowed commands, network ${summary.bash.network ? "on" : "off"}`,
-			`- Allowed commands: ${summary.bash.allow.join(", ")}`,
-		);
+		const bashScope = summary.bash.allowConfigured
+			? `${summary.bash.allow.length} allowed commands`
+			: summary.bash.deny.length > 0
+				? "any command except the deny list"
+				: "any command";
+		lines.push(`- Bash: ${bashScope}, network ${summary.bash.network ? "on" : "off"}`);
+		if (summary.bash.allowConfigured) {
+			lines.push(`- Allowed commands: ${summary.bash.allow.join(", ")}`);
+		}
 		if (summary.bash.deny.length > 0) {
 			lines.push(`- Always refused: ${summary.bash.deny.join(", ")}`);
 		}

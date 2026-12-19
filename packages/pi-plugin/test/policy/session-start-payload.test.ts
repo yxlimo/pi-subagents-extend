@@ -135,11 +135,11 @@ import "../support.ts"
     rawBindings: true,
     bindings: JSON.stringify({ "pi-subagents-extend/1": { permissions: { scope: ["src/**"] } } }),
   })
-  const blocked = await run.call("bash", { command: "git status" })
-  assert.equal(blocked?.block, true, "the command is refused either way")
+  const blocked = await run.call("read", { path: join(proj, "..", "outside-281.ts") })
+  assert.equal(blocked?.block, true, "the read is refused either way")
   assert.ok(
-    String(blocked?.reason).includes("bash is not allowed here"),
-    `the refusal is the missing allowlist, got: ${blocked?.reason}`,
+    String(blocked?.reason).includes("outside the read scope"),
+    `the refusal is the scope check, got: ${blocked?.reason}`,
   )
   assert.ok(
     String(blocked?.reason).includes("(source: extensionBindings pi-subagents-extend/1)"),

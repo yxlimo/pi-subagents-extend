@@ -31,7 +31,7 @@ import { bail, deny, pathToolVerdict, preview } from "./paths.ts";
  * 6. RUNTIME_TOOLS（todo 这类会话运行时工具）在停机闸门与探针边界之后放行：
  *    活着的会话永远有它，停机的会话一个也没有；排在探针边界之后，纯 todo
  *    空转的会话仍会被探针判据停掉；
- * 7. bash → 其他执行器 → 路径类工具 → allowTools → 其余一律拒（fail closed）。
+ * 7. denyTools → bash（`bash: false` 才关，列表可选）→ 其他执行器 → 路径类工具 → allowTools（仅显式配置时过滤）→ 其余按是否配置白名单决定。
  */
 
 /**
@@ -370,6 +370,12 @@ export const judgeToolCall = async ({
 		}
 	}
 	if (!w.policy.active) return;
+	// 工具黑名单：命中的工具一律拒绝（纯黑名单模式下不需要也不允许 allowTools 放行它）。
+	if (w.policy.denyTools.includes(event.toolName)) {
+		return deny(
+			`pi-subagents-extend: tool ${event.toolName} is blocked by denyTools (source: ${w.policy.source}). A deny entry is a restriction; no allow entry can widen it.`,
+		);
+	}
 	const cwd = ctx.cwd ?? process.cwd();
 	// 求援通道不受任何停机影响：被停住的子代理最需要的就是「报告我卡在哪」。
 	if (SAFE_TOOLS.includes(event.toolName)) return undefined;
@@ -414,9 +420,12 @@ export const judgeToolCall = async ({
 		// 白花 token。真正无法逐段判定的是命令替换 / 子 shell / 后台 / heredoc：它们会在
 		// 判定看不见的地方再跑一条命令，整条拒掉。
 		const { segments, danger } = splitCommandSegments(command);
+		const allowedLabel = rule.allowConfigured
+			? `allowed: ${preview(allEntries(rule))}`
+			: "allowed: any command (no bash.allow list)";
 		if (danger) {
 			return deny(
-				`pi-subagents-extend: ${danger} is not allowed — it runs a command the allowlist never sees. Refused: ${preview([command])} — allowed: ${preview(allEntries(rule))}`,
+				`pi-subagents-extend: ${danger} is not allowed — it runs a command ${rule.allowConfigured ? "the allowlist never sees" : "this layer cannot judge"}. Refused: ${preview([command])} — ${allowedLabel}`,
 			);
 		}
 		// 只有连接符（`;`、`&&`）时切不出任何段：没有任何一条命令可判，别让它一路走到 spawn。
@@ -442,23 +451,25 @@ export const judgeToolCall = async ({
 				);
 			}
 		}
-		for (const segment of segments) {
-			if (rule.allow.some((entry) => commandMatches(entry, segment))) continue;
-			// 模型能看见这段文案，所以把它需要的路径直接写进去，省得它再猜。
-			const store = detectPnpmStore(cwd);
-			const storeHint = store.path
-				? ` (pnpm store at ${store.path}, not writable; the parent can add it to bash.writablePaths)`
-				: "";
-			// 点名被拒的**命令**，再列允许项。只印允许列表时，读起来像「列表里那条命令不被接受」：
-			// 实测真有人把 `command not in the allowlist: ls` 读成「ls 被拒」，而实际拒的是别的命令。
-			// 同首 token 的条目：让子代理知道**为什么**没匹配上、该改哪里。
-			const headHint = headEntriesHint(rule, segment, cwd);
-			// 复合命令要说出是哪一段被拒，否则子代理会以为整条都在白名单里。
-			const where = segments.length > 1 ? ` (the segment "${preview([segment])}" of "${preview([command])}")` : "";
-			return bail(
-				w,
-				`pi-subagents-extend: command not in the allowlist: "${preview([segment])}"${where} — allowed: ${preview(allEntries(rule))} (source: ${w.policy.source})${storeHint}${headHint}`,
-			);
+		if (rule.allowConfigured) {
+			for (const segment of segments) {
+				if (rule.allow.some((entry) => commandMatches(entry, segment))) continue;
+				// 模型能看见这段文案，所以把它需要的路径直接写进去，省得它再猜。
+				const store = detectPnpmStore(cwd);
+				const storeHint = store.path
+					? ` (pnpm store at ${store.path}, not writable; the parent can add it to bash.writablePaths)`
+					: "";
+				// 点名被拒的**命令**，再列允许项。只印允许列表时，读起来像「列表里那条命令不被接受」：
+				// 实测真有人把 `command not in the allowlist: ls` 读成「ls 被拒」，而实际拒的是别的命令。
+				// 同首 token 的条目：让子代理知道**为什么**没匹配上、该改哪里。
+				const headHint = headEntriesHint(rule, segment, cwd);
+				// 复合命令要说出是哪一段被拒，否则子代理会以为整条都在白名单里。
+				const where = segments.length > 1 ? ` (the segment "${preview([segment])}" of "${preview([command])}")` : "";
+				return bail(
+					w,
+					`pi-subagents-extend: command not in the allowlist: "${preview([segment])}"${where} — allowed: ${preview(allEntries(rule))} (source: ${w.policy.source})${storeHint}${headHint}`,
+				);
+			}
 		}
 		// 参数里的路径：沙箱读面是 `/`（工具链要读 /nix/store），所以路径引导放在插件层。
 		// 位置在分段、deny 与注入型赋值之后：那几步决定「这条命令能不能跑」，这一步只是把参数
@@ -566,8 +577,8 @@ export const judgeToolCall = async ({
 			ctx?.sessionManager?.getSessionFile?.() ?? process.env.PI_SESSION_FILE ?? undefined;
 		return pathToolVerdict(w, event as { toolName: string; input?: unknown }, cwd, kind, sessionFile);
 	}
-
-	// SAFE_TOOLS 与 RUNTIME_TOOLS 已经在前面处理过，这里只管调用方显式放行的工具。
+	// 工具白名单：没配 allowTools 时不设额外限制（denyTools 已在入口检查）；配了才必须命中。
+	if (!w.policy.allowToolsConfigured) return undefined;
 	if (w.policy.allowTools.includes(event.toolName)) return undefined;
 
 	return bail(

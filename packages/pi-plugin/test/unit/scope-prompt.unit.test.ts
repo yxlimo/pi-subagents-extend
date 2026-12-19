@@ -11,6 +11,7 @@ import assert from "node:assert/strict"
 
 interface ScopeBashSummary {
   allow: string[]
+  allowConfigured: boolean
   deny: string[]
   network: boolean
   writablePaths: string[]
@@ -49,6 +50,7 @@ const full: ScopeSummary = {
   write: ["dist/**"],
   bash: {
     allow: ["git status", "rg"],
+    allowConfigured: true,
     deny: ["git push", "git reset --hard"],
     network: false,
     writablePaths: ["/cache/pnpm", "/tmp/build"],
@@ -128,7 +130,7 @@ console.log("pi-subagents-extend scope prompt unit")
 // 5. network: true is visible in the count line.
 {
   assert.match(
-    scopeText({ ...full, bash: { allow: ["ls"], deny: [], network: true, writablePaths: [] } }),
+    scopeText({ ...full, bash: { allow: ["ls"], allowConfigured: true, deny: [], network: true, writablePaths: [] } }),
     /^- Bash: 1 allowed commands, network on$/m,
     "the child must see that the sandbox has network",
   )
@@ -139,7 +141,7 @@ console.log("pi-subagents-extend scope prompt unit")
 {
   const text = scopeText({
     ...full,
-    bash: { allow: ["ls"], deny: [], network: false, writablePaths: [] },
+    bash: { allow: ["ls"], allowConfigured: true, deny: [], network: false, writablePaths: [] },
   })
   assert.doesNotMatch(text, /^- (Always refused|Also writable):/m, "empty lists produce no line")
   ok("empty deny and writablePaths leave out both optional lines")
@@ -161,6 +163,7 @@ console.log("pi-subagents-extend scope prompt unit")
       write: ["w2", "w1"],
       bash: {
         allow: ["b", "a"],
+        allowConfigured: true,
         deny: ["z", "a"],
         network: false,
         writablePaths: ["/b", "/a"],

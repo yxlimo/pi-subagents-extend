@@ -36,7 +36,8 @@ The namespace key never holds policy fields directly: a dispatch wraps them in `
 | `writeScope` | `permissions` | `string[]` | Globs describing what a write tool may touch (`edit`/`write`, or the host's anchored-editing family: `replace`, `replace_match`, `insert`, `copy`, `move`, `undo_last_change`). Defaults to `scope`; an empty array makes writing impossible while reads keep working. Relatives are bound to the task tree; an **absolute** entry is an absolute grant and may point outside it (a review writing one report file). A refused write is charged to `maxWriteDenies`, not `maxDenies`, and the refusal points at a report. |
 | `readOnly` | `permissions` | `boolean` | Refuse `edit` and `write`. On its own it is the same as `writeScope: []`; an explicit `writeScope` alongside it wins, so "read-only except this one file" is expressible. Charged to `maxWriteDenies`, answered with a report rather than an escalation. A **dispatch** that sets this without its own `writeScope` is read-only even when the role md carries one (`review`'s report directory is the shape): the dispatch's intent wins. Name a `writeScope` in the same layer to keep "read-only except this one file". |
 | `maxReads` | `permissions` | `number` | Cap on successful reads. |
-| `allowTools` | `permissions` | `string[]` | Extra non-executor tool names to allow. It cannot widen a path tool: names this layer already judges are judged first, so adding `replace` here does not let it write outside the write scope. A dispatch naming it replaces the role md's list; an omitted field is filled from the role md. |
+| `allowTools` | `permissions` | `string[]` | Tool allowlist. **Omitted means no tool allowlist restriction** (other than the deny list and the layers that judge path tools/executors); an explicit array — including `[]` — restricts non-judged tools to that list. It cannot widen a path tool: names this layer already judges are judged first, so adding `replace` here does not let it write outside the write scope. A dispatch naming it replaces the role md's list; an omitted field is filled from the role md. |
+| `denyTools` | `permissions` | `string[]` | Tool denylist. Omitted means no denylist; when present it can be used alone as a pure blacklist. A listed tool is always refused, including one also in `allowTools`. A role md's entries are unioned in from the caller's own, so a dispatch can add deny entries but never remove one. |
 | `setup` | md `extend` block | `object` | `preExec` is one shell command the child runs at session start, **before the sandbox is applied** — the only moment dependencies can be installed before any sandbox restriction, since a fresh worktree has no workspace `node_modules` and a role or dispatch may run the sandbox offline (`bash.network: false`). When the sandbox is offline (`bash.network: false`), leaving it out does not fail loudly: a package manager asked to run a script decides the dependencies are stale, tries to install them, and retries each failed fetch after a minute, so the task can sit there for half an hour with nothing on stdout. See [Step 2b](../packages/pi-plugin/skills/pi-subagents-extend/SKILL.md#step-2b-install-dependencies-in-setuppreexec). |
 | `worktree` | md `extend` block | `object` | Optional, defaults to no intervention. `enabled: true` makes a `subagent` or nested `subagent_launch` call whose `agent` resolves to this strategy get `worktree: true` filled in if the caller did not supply one (`??=` on the *dispatch argument*: `null` and `undefined` count as absent; an explicit `false` wins). This is a default, not a grant: no call is refused and neither deny budget changes. No resolvable strategy means no fill. `nodeModules` (`keep`, the default, or `remove` to unlink the freshly created worktree's `node_modules` symlink) is the other field. The dispatch *argument* `worktree` is the plain boolean; this block is not, and a boolean here is reported and ignored. |
 | `output` | md `extend` block | `object` | `deliverable` names the one file the child must produce, as a **relative** path inside the task tree — an absolute path, a `..` segment or a drive letter is reported and dropped, and the key is refused in a dispatch (`output` there is ignored with a warning). The file is real and it lives in the **main checkout**, not in the worktree: `<childCwd>/<path>` becomes a symlink to `<main checkout>/<path>`, the parent directory is created on the main side, and that target is added to the write grants as an absolute path, so a worktree can be discarded without losing the report. The grant is the file, not its directory: a neighbouring write is still refused. It also counts as a write grant on its own, so a task configured with nothing but a deliverable is not treated as read-only. A target that already exists as a symlink or a directory grants nothing and the reason is reported. The child is told the short path and the absolute one at session start. |
@@ -49,12 +50,12 @@ The namespace key never holds policy fields directly: a dispatch wraps them in `
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `bash.allow` | `string[]` | The allowlist column. It answers only *may this command run here*; what it may write is a directory question, settled by the write scope and `bash.writablePaths`. Matching is per token as a prefix, or `re:` regexes (which see the command exactly as written). |
+| `bash.allow` | `string[]` | The command allowlist. **Omitted means no allowlist filter** (only `bash.deny` applies); an explicit array — including `[]` — restricts commands to matching entries. It answers only *may this command run here*; what it may write is a directory question, settled by the write scope and `bash.writablePaths`. Matching is per token as a prefix, or `re:` regexes (which see the command exactly as written). |
 | `bash.network` | `boolean` | Outbound network for sandboxed commands. Defaults to `true`; set `false` to cut it — the bare netns drops packets, so a command that dials out hangs rather than failing fast. |
 | `bash.writablePaths` | `string[]` | Further writable paths, such as the pnpm store. They also count as a write grant: a task with only `writablePaths` still gets the git and artefact-directory machinery the sandbox needs. |
 | `bash.scratchPaths` | `false \| string[]` | Adjusts the build/test artefact directories, which are derived from the toolchain manifests the project has; `false` disables detection, an array appends explicit directories. |
 | `bash.env` | `object` | Environment variables injected into the sandbox. |
-| `bash.deny` | `string[]` | Commands no caller can re-allow. A role md's entries are unioned in from the caller's own, so a dispatch can add deny entries but never remove one. |
+| `bash.deny` | `string[]` | Command denylist. Omitted means no denylist; it can be used alone as a pure blacklist. A denied command is always refused, and no caller can re-allow it: a role md's entries are unioned in from the caller's own, so a dispatch can add deny entries but never remove one. |
 | `bash.cpuStallSeconds` | `number \| false` | Off by default. When set, the helper samples the CPU time of the whole command tree — it is PID 1 of a private PID namespace, so the tree is what `/proc` shows — and kills it once the tree has used **no** CPU for that many seconds, printing why and exiting `79`. The point is to separate a deadlock from a slow build, which a wall-clock limit cannot: a compiling tree gains CPU in every sample, a tree waiting on a lock, a socket, or an orphaned child gains none. Two limits to know before turning it on: a command that deliberately waits (`sleep 300`, a backoff loop) also uses no CPU and will be killed, and the helper cannot see output because stdio is inherited rather than piped, so "no output" cannot corroborate the reading. That is why nothing is armed by default — pick a number well above your slowest quiet gap between CPU bursts. The kill is annotated with `[sandbox]` in the result, saying a retry will stall the same way. |
 
 
@@ -183,7 +184,7 @@ A refusal names what refused it; read it instead of retrying a differently spell
 ```
 
 Every line comes from the **effective** policy — the role md merged with the dispatch that named it, with
-`bash.deny` unioned — never from one layer alone, so the child cannot be told a scope narrower or wider
+`bash.deny` and `denyTools` unioned — never from one layer alone, so the child cannot be told a scope narrower or wider
 than the one it will be judged by. Lines that have nothing to say are left out: no `Also writable` without
 `bash.writablePaths`, no `Deliverable` unless `output.deliverable` names a file that was actually granted, and `Bash: not available in this
 session` when the role has no bash at all. `Write: nothing — this task is read-only` is what an empty write
@@ -289,7 +290,7 @@ applies, and the two differ:
 - **A write refusal** (outside `writeScope`, `readOnly`, `writeScope: []`) cannot be fixed by
   asking for a wider read scope, so it is charged to `maxWriteDenies` and the answer is *deliver
   this as a report*.
-- **A grant refusal** (path outside `scope`, a command not in the list, `allowTools`) is charged to
+- **A grant refusal** (path outside `scope`, a command refused by configured command lists, a tool refused by configured tool lists) is charged to
   `maxDenies`, and `contact_supervisor` is the way to ask for it.
 
 Neither counts usage errors — a missing path, command substitution or another construct that runs a
@@ -330,7 +331,7 @@ Two layers, one direction — role md → dispatch:
 
 A dispatch inherits the role md's defaults only in the fields it does not name. Naming a field
 replaces the md's list, so a dispatch is made tighter than its role simply by writing a shorter
-list — and `bash.deny` is the one field no dispatch can narrow.
+list — and `bash.deny` / `denyTools` are the fields no dispatch can narrow.
 
 Merging is **per field**: a field the dispatch names wins, a field it omits is filled from the
 role md, and the field list is the whole rule:
@@ -338,7 +339,7 @@ role md, and the field list is the whole rule:
 | Category | Fields | Why |
 | --- | --- | --- |
 | **replaced** | `allowTools`, `bash.allow`, `bash.writablePaths` | a field the dispatch names replaces the role md's list; a field it omits is filled from the md. These are grants, so a caller narrowing them is legitimate — a dispatch is made tighter than its role simply by writing a shorter list. An **empty array written in the dispatch** is not "add nothing" — it empties that column (see below). |
-| **union, hard floor** | `bash.deny` | a deny entry is a restriction, not a grant, and no layer can lift one: "structurally forbidden" has to survive a dispatch that rewrites the allowlist. That is why it is unioned while the grant fields are replaced: a restriction survives, a grant may be narrowed |
+| **union, hard floor** | `bash.deny`, `denyTools` | a deny entry is a restriction, not a grant, and no layer can lift one: "structurally forbidden" has to survive a dispatch that rewrites the allowlist. That is why these are unioned while the grant fields are replaced: a restriction survives, a grant may be narrowed |
 | **replaced** | `scope`, `writeScope` | a task's range has to be able to be **narrower** than the role default. A union would grow file access on every dispatch — the wrong direction for the one field that decides what may be read, and it would make "narrower than the role" inexpressible |
 | **the call wins** | `readOnly`, `maxReads`, `maxDenies`, `maxWriteDenies`, `probe`, `tools`, `worktree`, `bash.network`, `bash.cpuStallSeconds`, `bash.scratchPaths` | these describe *this* task, so the dispatch's value is the value. `probe` and `tools` are replaced whole, not deep-merged. `bash.env` merges per variable name, the call winning on a collision |
 
@@ -369,9 +370,10 @@ That dispatch may run `pnpm run typecheck` and nothing else, and its `allowTools
 An explicit empty list is a third instruction, distinct from both "omitted" and "one more entry":
 `"allow": []` says *this column is empty* and replaces the allowlist the role md supplied, while
 omitting `allow` inherits it and `"allow": ["x"]` replaces it with one entry. So
-`"bash": { "allow": [] }` turns bash off for a dispatch even when its role carries a
-long allowlist — writing the empty list is how you say "none of it", and it is the same refusal
-as having no `bash` field at all.
+`"bash": { "allow": [] }` means no command matches the allowlist (every command is refused as not
+in the allowlist), while omitting `bash` altogether leaves bash unrestricted (still sandboxed).
+`bash: false` is the switch that turns bash off entirely; an explicit empty allow list is not the
+same refusal.
 
 A dispatch that sets `readOnly: true` without a `writeScope` is read-only even when the role md carries
 one (`review`'s report directory is that shape): the read-only intent would otherwise be cancelled by
@@ -396,7 +398,7 @@ Listing the anchored family instead breaks the child on every host that still ha
 listing both is fatal too, since a declared tool that never registered is itself a run error.
 
 Leave `tools` out and let this layer bound the child: it judges path tools by the scope and refuses
-everything that is not a known path tool, a safe tool, or allowlisted. Read-only roles can keep a
+path tools by the scope, applies whichever optional tool lists are configured (`allowTools` / `denyTools`; both omitted leaves non-path tools unrestricted), and keeps executors refused. Read-only roles can keep a
 narrow `tools` list as long as every name exists on every host (`read`, `grep`, `find`, `ls`,
 `bash`, `write` all do).
 

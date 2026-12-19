@@ -19,6 +19,8 @@ const INACTIVE: Policy = {
 	readOnly: true,
 	maxReads: 0,
 	allowTools: [],
+	allowToolsConfigured: true,
+	denyTools: [],
 	tools: {},
 	probe: undefined,
 	maxDenies: 0,
@@ -174,9 +176,9 @@ export function createWiring(): Wiring {
 			let mdContributed = false;
 			for (const [key, value] of Object.entries(this.roleBaseline)) {
 				if (key === "writeScope" && readOnlyWithoutWrite) continue;
-				// bash.deny 是硬底线（与 mergeConfig 同语义）：派单整块声明了 bash 也不拆 md 的禁令。
-				// 效果 = payload 的 bash 原样 + deny 与 md 的并集；其余字段仍是 payload 优先，
-				// payload 没声明 bash（或写坏了）时 md 的整块照旧按下面的缺失补齐走。
+				// bash.deny 与 denyTools 是硬底线（与 mergeConfig 同语义）：派单整块声明了也不拆 md 的禁令。
+				// 效果 = payload 原样 + deny 与 md 的并集；其余字段仍是 payload 优先，
+				// payload 没声明该字段（或写坏了）时 md 的整块照旧按下面的缺失补齐走。
 				// 并集确实补进了新条目才算 md 有贡献——没有新条目就不重算，source 也不多一层。
 				if (key === "bash" && Object.hasOwn(fields, "bash")) {
 					const payloadBash = asObject(fields.bash);
@@ -188,6 +190,18 @@ export function createWiring(): Wiring {
 							fields.bash = { ...payloadBash, deny };
 							mdContributed = true;
 						}
+					}
+					continue;
+				}
+				if (key === "denyTools" && Object.hasOwn(fields, "denyTools")) {
+					const payloadDeny = Array.isArray(fields.denyTools)
+						? (fields.denyTools as unknown[]).filter((t): t is string => typeof t === "string" && t.trim() !== "").map((t) => t.trim())
+						: [];
+					const mdDeny = Array.isArray(value) ? stringList(value) : [];
+					const deny = [...new Set([...payloadDeny, ...mdDeny])];
+					if (deny.length > payloadDeny.length) {
+						fields.denyTools = deny;
+						mdContributed = true;
 					}
 					continue;
 				}

@@ -155,8 +155,10 @@ Rules per field — a field the dispatch names wins, a field it omits is filled 
   role simply by writing a shorter list. For these columns an **explicitly empty array in the
   dispatch** is a different instruction: it empties that column rather than adding nothing.
   Reading `"allow": []` as "add zero entries" left the role md's whole allowlist in place, so a
-- **union, hard floor** — `bash.deny`: **no caller can relax it**. That is what makes a project's
-  structural prohibition different from an ordinary allowlist.
+  dispatch could not express "nothing allowed"; omitting the field, by contrast, means no list at all.
+- **union, hard floor** — `bash.deny`, `denyTools`: **no caller can relax them**. That is what makes a project's
+  structural prohibition different from an ordinary allowlist. An omitted list means no list; a configured
+  list is never removed by another layer, only added to.
 - **replaced** — `scope`, `writeScope`. A task range has to be able to be *narrower* than the role
   default; a union would widen file access on every dispatch and would make "narrower than the role"
   inexpressible.
@@ -175,7 +177,7 @@ Rules per field — a field the dispatch names wins, a field it omits is filled 
   refusal is the one place the model reads that string, and the entry that answered may live in
   either.
 - A role md may omit `scope`, since a role does not know a task's paths. File access is then
-  refused entirely while the bash allowlist still applies, so a forgotten binding fails loudly on
+  refused entirely while the optional bash lists still apply, so a forgotten binding fails loudly on
   the first read instead of silently permitting everything.
 - A role md that exists but cannot be parsed, or whose `extend` block is invalid, results in
   deny-all rather than no restriction. A role with **no md at all** is different, and deliberately
