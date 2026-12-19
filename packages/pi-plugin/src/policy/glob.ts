@@ -45,7 +45,11 @@ export interface Policy {
 	source: string;
 	readOnly: boolean;
 	maxReads: number;
+	/** 工具白名单；allowToolsConfigured=false 表示没有白名单限制。 */
 	allowTools: string[];
+	allowToolsConfigured: boolean;
+	/** 工具黑名单（纯黑名单时可没有 allowTools）；命中的工具一律拒绝。 */
+	denyTools: string[];
 	/**
 	 * 父代理对工具类别的显式声明，覆盖 `DEFAULT_TOOL_ACCESS`。
 	 *

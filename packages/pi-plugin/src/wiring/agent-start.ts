@@ -371,7 +371,7 @@ export async function wireAgentStart(w: Wiring, event: BeforeAgentStartEvent, ct
 					absoluteRead: w.policy.absoluteRead,
 					write: [...w.policy.writeGlobs, ...w.policy.absoluteWrite],
 					...(bash
-						? { bash: { allow: bash.allow, deny: bash.deny, network: bash.network, writablePaths: bash.writablePaths } }
+						? { bash: { allow: bash.allow, allowConfigured: bash.allowConfigured, deny: bash.deny, network: bash.network, writablePaths: bash.writablePaths } }
 						: {}),
 					budgets: { deny: w.policy.maxDenies, write: w.policy.maxWriteDenies },
 					...(delivered.target && delivered.deliverable

@@ -192,13 +192,28 @@ import {
 	console.log("  ok   parseBashRule reads the allow, deny and network columns")
 }
 
-// 30. 三列都没有条目就是没有 bash：开关自己不算授权。
+// 30. allow / deny 都不写就是不设命令过滤；只写 deny 是纯黑名单；显式空 allow 是空白名单。
 {
-	assert.equal(parseBashRule({}), undefined, "no column means no bash")
-	assert.equal(parseBashRule({ allow: [] }), undefined, "an explicitly empty allowlist means no bash")
-	assert.equal(parseBashRule({ network: true }), undefined, "a switch alone is not an allowlist")
+	const unrestricted = parseBashRule({})
+	assert.ok(unrestricted, "an empty config is an unrestricted rule")
+	assert.equal(unrestricted.allowConfigured, false, "no allow column means no allowlist")
+	assert.deepEqual(unrestricted.deny, [], "no deny column means no denylist")
+
+	const denyOnly = parseBashRule({ deny: ["rm -rf /"] })
+	assert.ok(denyOnly, "deny alone parses")
+	assert.equal(denyOnly.allowConfigured, false, "deny alone is a pure blacklist")
+	assert.equal(deniedEntry(denyOnly, "rm -rf /"), "rm -rf /", "the deny entry still fires")
+	assert.equal(deniedEntry(denyOnly, "git status"), undefined, "other commands are not denied")
+
+	const emptyAllow = parseBashRule({ allow: [] })
+	assert.ok(emptyAllow, "an explicitly empty allowlist is a configured empty allowlist")
+	assert.equal(emptyAllow.allowConfigured, true, "presence is separate from non-empty")
+	assert.equal(emptyAllow.allow.length, 0, "the allowlist itself is empty")
+
+	assert.equal(parseBashRule({ network: true })?.allowConfigured, false, "a switch alone does not create an allowlist")
+	assert.equal(parseBashRule(false), undefined, "false explicitly turns bash off")
 	assert.equal(parseBashRule("nonsense"), undefined, "a non-object is not a rule")
-	console.log("  ok   parseBashRule returns undefined when no column carries an entry")
+	console.log("  ok   parseBashRule treats omitted allow/deny as absent, not as deny-all")
 }
 
 

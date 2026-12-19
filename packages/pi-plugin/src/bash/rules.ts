@@ -24,6 +24,8 @@ import { RE_PREFIX, tokens } from "./tokens.ts";
 export interface BashRule {
 	/** 白名单：只回答「这条命令能不能跑」。写不写由沙箱的目录授权决定，不在这里判。 */
 	allow: string[];
+	/** 是否显式配置了 allow 列表；false 表示不设白名单（除 deny 外都放行）。 */
+	allowConfigured: boolean;
 	/** 允许网络（默认开启；只有显式 `false` 才关闭，沙箱内使用私有网络命名空间）。 */
 	network: boolean;
 	/**
@@ -113,24 +115,33 @@ function stringMap(value: unknown): Record<string, string> {
 }
 
 /**
- * 解析 bindings 里的 bash 字段。没写、写坏、没给白名单都返回 undefined（= 拒绝 bash）。
+ * 解析 bindings 里的 bash 字段。
+ *
+ * allow 与 deny 都是可选的：
+ * - 两者都没写：不设命令过滤；
+ * - 只写 deny：纯黑名单；
+ * - 写 allow（哪怕空数组）：白名单，只有命中 allow 且不命中 deny 的命令能跑。
+ * `false` 显式关闭整个 bash；写坏或非对象同样关闭（fail closed）。
  */
 export function parseBashRule(raw: unknown): BashRule | undefined {
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-	const cfg = raw as Record<string, unknown>;
-	const allow = stringList(cfg.allow);
-	if (allow.length === 0) return undefined;
+	if (raw === false) return undefined;
+	const cfg = raw === undefined ? {} : raw;
+	if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return undefined;
+	const record = cfg as Record<string, unknown>;
+	const allowConfigured = record.allow !== undefined;
+	const allow = stringList(record.allow);
 	return {
 		allow,
-		network: cfg.network !== false,
-		writablePaths: stringList(cfg.writablePaths),
-		env: stringMap(cfg.env),
-		scratchPaths: cfg.scratchPaths === false ? false : stringList(cfg.scratchPaths),
-		gitExcludes: cfg.gitExcludes !== false,
-		deny: stringList(cfg.deny),
+		allowConfigured,
+		network: record.network !== false,
+		writablePaths: stringList(record.writablePaths),
+		env: stringMap(record.env),
+		scratchPaths: record.scratchPaths === false ? false : stringList(record.scratchPaths),
+		gitExcludes: record.gitExcludes !== false,
+		deny: stringList(record.deny),
 		// 未写 = 关。这条看门狗杀掉整棵进程树，默认打开会误杀刻意等待的命令（sleep、退避轮询），
 		// 而 helper 看不到输出（stdio 是继承的，不走管道），没法用「无输出」佐证。
-		cpuStallSeconds: stallSeconds(cfg.cpuStallSeconds),
+		cpuStallSeconds: stallSeconds(record.cpuStallSeconds),
 	};
 }
 

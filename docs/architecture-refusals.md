@@ -5,8 +5,8 @@ scope is active. What the code is divided into and where configuration comes fro
 
 ## The refusal model
 
-While a scope is active the extension fails closed — a tool that is not listed here is refused
-too.
+While a scope is active the extension judges path tools and executors and applies whichever optional
+tool lists are configured; a non-path tool is restricted only when `allowTools` or `denyTools` is present.
 
 | Tool | Behaviour |
 | --- | --- |
@@ -16,19 +16,18 @@ too.
 | `copy` / `move` | as `edit`, plus a second judgment: these two name **two** files — `source_from`/`source_to` belong to the source file, `anchor` (and `remove_*`) to the destination. Both are resolved separately and both are judged. `copy` only reads the source, so the source must be inside the **read** scope; `move` deletes the lines it takes, so the source must be **writable** too. The destination must always be writable. `tools.<name>.transferSource` overrides the source side (`read`/`write`), and a transfer tool the defaults do not know is judged as `write` on both sides. Resolving the two into one list would return whichever anchor came first — the source — leaving the destination unchecked, which let a copy write outside the write scope |
 | `outline` | as `read` |
 | `grep` / `find` / `ls` | as `read` |
-| `bash` | refused entirely without an allowlist; with one, only matching commands are allowed and each is rewritten to run under the helper. The command is split on `&&`, `||`, `|`, `|&` and `;`, and every segment is judged on its own against the allowlist and the deny list, so a two-step command costs one call instead of two. What refuses the call whole is a construct that runs a command the judge cannot see: command substitution, a subshell, a background job, a heredoc, a newline, a backslash escape, an unbalanced quote. Quoting otherwise follows bash, since the command runs as `bash -lc <command>`: inside single quotes nothing is special, and inside double quotes `$` and a backtick still expand. Redirection is not a segment boundary, so `pnpm run build 2>/dev/null` matches an entry of `pnpm run build`; whether the write lands is decided by the write grant, not by the command text. Leading `NAME=value` assignments are stripped before an entry is matched, since `HOME=/tmp/x node a.ts` runs `node a.ts`; the scan is quote-aware and accepts `+=`, so `HOME="/tmp/my home" node` and `A+=1 node` are stripped too, and only a *leading* run of assignments is removed. Two consequences: an entry must start with the program name (`HOME=/tmp node` can never fire), and a `re:` entry still sees the command exactly as written. Names that change which program runs or load code into it (`LD_*`, `DYLD_*`, `NODE_*`, `npm_config_*`, `PYTHON*`, `PERL*`, `RUBY*`, `GIT_*`, `BASH_ENV`/`ENV`/`BASH_FUNC_*`, `PATH`, `IFS`, `PAGER`, `LESSOPEN`) are refused with a note naming the variable, because `NODE_OPTIONS=--require=/tmp/x.js node -e ""` really does execute `/tmp/x.js` — that would make the allowlist decoration. This is a deny-list, not a sandbox boundary: `HOME` is deliberately allowed (it is the common case and needs further conditions to inject), and a name nobody listed passes |
+| `bash` | refused entirely only with `bash: false`; otherwise commands are filtered only by the lists present (omitted `bash.allow` = no allowlist filter, `bash.deny` still refused), and each surviving command is rewritten to run under the helper. The command is split on `&&`, `||`, `|`, `|&` and `;`, and every segment is judged on its own against the allowlist and the deny list, so a two-step command costs one call instead of two. What refuses the call whole is a construct that runs a command the judge cannot see: command substitution, a subshell, a background job, a heredoc, a newline, a backslash escape, an unbalanced quote. Quoting otherwise follows bash, since the command runs as `bash -lc <command>`: inside single quotes nothing is special, and inside double quotes `$` and a backtick still expand. Redirection is not a segment boundary, so `pnpm run build 2>/dev/null` matches an entry of `pnpm run build`; whether the write lands is decided by the write grant, not by the command text. Leading `NAME=value` assignments are stripped before an entry is matched, since `HOME=/tmp/x node a.ts` runs `node a.ts`; the scan is quote-aware and accepts `+=`, so `HOME="/tmp/my home" node` and `A+=1 node` are stripped too, and only a *leading* run of assignments is removed. Two consequences: an entry must start with the program name (`HOME=/tmp node` can never fire), and a `re:` entry still sees the command exactly as written. Names that change which program runs or load code into it (`LD_*`, `DYLD_*`, `NODE_*`, `npm_config_*`, `PYTHON*`, `PERL*`, `RUBY*`, `GIT_*`, `BASH_ENV`/`ENV`/`BASH_FUNC_*`, `PATH`, `IFS`, `PAGER`, `LESSOPEN`) are refused with a note naming the variable, because `NODE_OPTIONS=--require=/tmp/x.js node -e ""` really does execute `/tmp/x.js` — that would make the allowlist decoration. This is a deny-list, not a sandbox boundary: `HOME` is deliberately allowed (it is the common case and needs further conditions to inject), and a name nobody listed passes |
 | `powershell` / `codemode` | always refused: there is no path to judge, so they would escape the scope |
 | `structured_output` | allowed: a session-level tool that touches no files |
 | `contact_supervisor` / `intercom` | always allowed: asking the supervisor is the escalation channel |
-| anything else | refused, except names listed in `allowTools`; executor-type tools stay refused |
+| anything else | filtered only by the optional tool lists: refused when `allowTools` is present and does not list it, and always refused when `denyTools` lists it; with neither list configured, non-path tools are unrestricted (executor-type and path tools are still judged first) |
 
-The last rule is what makes the extension a boundary rather than a filter: a tool added by some
-other extension is refused until someone names it.
+The last rule is what makes the extension a boundary rather than a filter when tool lists are set: a tool added by some other extension is refused until someone names it in `allowTools` (and always refused if named in `denyTools`). With neither list configured there is no tool-name restriction, so non-path tools stay usable and every path/executor judge still applies.
 
-**Path tools are judged before `allowTools`.** The order is load-bearing: if a name is reached
-through the allowlist first, the path judgement never runs, so listing a write tool in
+**Path tools are judged before `allowTools` and `denyTools`.** The order is load-bearing: if a name is reached
+through an allowlist first, the path judgement never runs, so listing a write tool in
 `allowTools` would let it write anywhere. Judging first means the allowlist can only widen access
-to tools this layer cannot judge at all.
+to tools this layer cannot judge at all; a denylist entry always refuses regardless of that order.
 
 **Names are defaults, not the whole rule.** `access` (read or write) cannot be derived from a
 schema, so it comes from `DEFAULT_TOOL_ACCESS` — the builtin names plus the anchored-editing
@@ -217,7 +216,7 @@ subagent can still report.
 
 `maxDenies` defaults to five; an explicit `0` disables it. Only refusals that **widening the
 parent's authorisation could resolve** count: an out-of-scope path, a command not in the
-allowlist, the read budget, a tool missing from `allowTools`, bash disabled.
+allowlist/denylist, the read budget, a tool refused by a configured `allowTools`/`denyTools` list, bash disabled via `bash: false`.
 An offline command from the fixed network-command list is in the same class: the parent can grant
 `"network": true`, so refusing it before the command starts counts toward the collision budget.
 It charges the grant budget, not the write budget: no file was touched.
@@ -233,7 +232,7 @@ and points at the report.
 
 Usage errors and hard rules never count: a missing path, a construct that runs a command the judge never
 sees (command substitution, a subshell, a background job, a heredoc), an empty command,
-`powershell`/`codemode`, or a command matched by the role md's `bash.deny`. Those cannot be fixed by
+`powershell`/`codemode`, or a command matched by a configured `bash.deny` / `denyTools`. Those cannot be fixed by
 granting more, so charging them against the budget would stop a task for the wrong reason.
 
 The budget is **consecutive**, which is what the refusal text and the README promise: any allowed

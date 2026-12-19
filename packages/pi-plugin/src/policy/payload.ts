@@ -82,6 +82,8 @@ export function denyAll(source: string): Policy {
 		readOnly: true,
 		maxReads: 0,
 		allowTools: [],
+		allowToolsConfigured: true,
+		denyTools: [],
 		tools: {},
 		probe: undefined,
 		maxDenies: DEFAULT_MAX_DENIES,
@@ -257,6 +259,7 @@ export const POLICY_CONFIG_KEYS = [
 	"readOnly",
 	"tools",
 	"allowTools",
+	"denyTools",
 	"bash",
 	"probe",
 	"maxReads",
@@ -293,9 +296,22 @@ export function parsePolicyObject(
 	const allWrite = write.writeGlobs as string[];
 	const absoluteWrite = allWrite.filter((g) => isAbsolute(g)).map((g) => canonical(g));
 	const writeGlobs = allWrite.filter((g) => !isAbsolute(g));
-	const allowTools = Array.isArray(config.allowTools)
-		? (config.allowTools as unknown[]).filter((t): t is string => typeof t === "string" && t.trim() !== "")
-		: [];
+	const toolNames = (key: "allowTools" | "denyTools", configured: boolean): string[] => {
+		if (!configured) return [];
+		const value = config[key];
+		if (!Array.isArray(value) || value.some((t) => typeof t !== "string" || t.trim() === "")) {
+			throw new Error(`${source}.${key} must be an array of non-empty strings; everything is refused`);
+		}
+		return (value as string[]).map((t) => t.trim());
+	};
+	let allowTools: string[];
+	let denyTools: string[];
+	try {
+		allowTools = toolNames("allowTools", config.allowTools !== undefined);
+		denyTools = toolNames("denyTools", config.denyTools !== undefined);
+	} catch (error) {
+		return denyAll(error instanceof Error ? error.message : String(error));
+	}
 	return {
 		globs: readGlobs,
 		regexps: compile(readGlobs),
@@ -307,6 +323,8 @@ export function parsePolicyObject(
 		readOnly,
 		maxReads: positiveInt(config.maxReads),
 		allowTools,
+		allowToolsConfigured: config.allowTools !== undefined,
+		denyTools,
 		tools: toolDeclarations.declarations,
 		bash: parseBashRule(config.bash),
 		probe: config.probe,

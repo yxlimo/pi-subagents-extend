@@ -31,11 +31,13 @@ export async function wireSessionStart(w: Wiring, _options: ActivateOptions, _ev
 	if (!w.policy.active) return;
 	const budget = w.policy.maxReads > 0 ? `, read budget ${w.policy.maxReads}` : "";
 	const bash = w.policy.bash
-		/** 报「配置里到底有什么」，不是「哪一列有值」：只数 allow。 */
+		/** 报「配置里到底有什么」：allowConfigured 为 false 时明确说是无白名单过滤。 */
 		? (() => {
 			const parts: string[] = [];
-			if (w.policy.bash.allow.length > 0) parts.push(`${w.policy.bash.allow.length} allowed`);
-			return `, bash ${parts.join(" / ") || "no entries"}`;
+			if (w.policy.bash.allowConfigured) parts.push(`${w.policy.bash.allow.length} allowed`);
+			else parts.push("any command");
+			if (w.policy.bash.deny.length > 0) parts.push(`${w.policy.bash.deny.length} denied`);
+			return `, bash ${parts.join(" / ")}`;
 		})()
 		: ", bash off";
 	const probeLine = w.probe ? ", probe on" : "";
@@ -54,6 +56,6 @@ export async function wireSessionStart(w: Wiring, _options: ActivateOptions, _ev
 		const blocker = bashBlocker(helperPath());
 		if (blocker) ctx.ui.notify(`pi-subagents-extend: ${blocker}`, "warning");
 		// 授权写了却永远命中不了：告诉父代理一次（走 UI，不进模型上下文）。
-		reportUnreachableEntries(w.policy.bash, cwd, w.uiWarning);
+		if (w.policy.bash.allowConfigured) reportUnreachableEntries(w.policy.bash, cwd, w.uiWarning);
 	}
 }

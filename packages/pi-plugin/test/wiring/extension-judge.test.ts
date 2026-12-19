@@ -257,17 +257,53 @@ function writeAgentMdRaw({ cwd, role, frontmatter }: { cwd: string; role: string
   console.log("  ok   a live scoped session with no allowTools still gets todo")
 }
 
-// 11. Negative control for case 10, same bindings: an unknown non-runtime tool is still
-//     refused. Without this, a regression that allowed everything would satisfy case 10.
+// 11. No tool list means no tool restriction: a non-runtime unknown tool passes when
+//     neither allowTools nor denyTools is configured. The allowlist-refusal side is
+//     covered below by the explicit allowTools case.
 {
   const h = await handler({
     bindings: JSON.stringify({ "pi-subagents-extend/1": { scope: ["**"] } }),
   })
-  const refused = await h.call("webfetch", { url: "https://example.com" })
-  assert.ok(refused && refused.block, "an unknown non-runtime tool is still refused")
-  assert.match(refused.reason, /not on the allow list/, `the refusal is the allowTools bail, got: ${refused.reason}`)
+  const outcome = await h.call("webfetch", { url: "https://example.com" })
+  assert.equal(outcome, undefined, "an unknown non-runtime tool passes when no tool list is configured")
   h.restore()
-  console.log("  ok   the same bindings still refuse an unknown non-runtime tool")
+  console.log("  ok   no tool list leaves non-path tools unrestricted")
+}
+
+// 11b. Only denyTools is a pure blacklist: listed tools are refused, other tools pass.
+{
+  const h = await handler({
+    bindings: JSON.stringify({
+      "pi-subagents-extend/1": { scope: ["**"], denyTools: ["webfetch", "bash"] },
+    }),
+  })
+  const deniedFetch = await h.call("webfetch", { url: "https://example.com" })
+  assert.ok(deniedFetch && deniedFetch.block, "a tool on denyTools is refused")
+  assert.match(String(deniedFetch.reason), /blocked by denyTools/)
+  const deniedBash = await h.call("bash", { command: "ls" })
+  assert.ok(deniedBash && deniedBash.block, "denyTools can block bash without an allow list")
+  const allowed = await h.call("web_search", { query: "x" })
+  assert.equal(allowed, undefined, "tools outside denyTools are unrestricted")
+  h.restore()
+  console.log("  ok   denyTools alone is a pure blacklist")
+}
+
+// 11c. Both lists: allowTools gates, denyTools wins.
+{
+  const h = await handler({
+    bindings: JSON.stringify({
+      "pi-subagents-extend/1": { scope: ["**"], allowTools: ["allowed_tool", "blocked_tool"], denyTools: ["blocked_tool"] },
+    }),
+  })
+  assert.equal(await h.call("allowed_tool", {}), undefined, "an allowed, non-denied tool passes")
+  const denied = await h.call("blocked_tool", {})
+  assert.ok(denied && denied.block, "a tool in both allowTools and denyTools is refused")
+  assert.match(String(denied.reason), /blocked by denyTools/)
+  const unlisted = await h.call("other_tool", {})
+  assert.ok(unlisted && unlisted.block, "a tool outside allowTools is refused")
+  assert.match(String(unlisted.reason), /not on the allow list/)
+  h.restore()
+  console.log("  ok   allowTools + denyTools intersect and deny wins")
 }
 
 // 12. Gate order, RUNTIME_TOOLS vs the stop gate: once the session is stopped, todo is
@@ -277,7 +313,7 @@ function writeAgentMdRaw({ cwd, role, frontmatter }: { cwd: string; role: string
 //     reaches the hard stop in two refusals (first warns, second stops).
 {
   const h = await handler({
-    bindings: JSON.stringify({ "pi-subagents-extend/1": { scope: ["**"], maxDenies: 1 } }),
+    bindings: JSON.stringify({ "pi-subagents-extend/1": { scope: ["**"], allowTools: ["todo"], maxDenies: 1 } }),
   })
   const first = await h.call("webfetch", { url: "https://example.com" })
   assert.ok(first && first.block, "the first refusal warns")

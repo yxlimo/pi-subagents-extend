@@ -95,7 +95,7 @@ extend:
 - the anchored family (`replace`, `replace_match`, `insert`, `copy`, `move`, `undo_last_change`) is not registered on a host without it;
 - declaring both is fatal either way, since a declared tool that never registered is a run error.
 
-Leave `tools:` out and this extension bounds the child instead: path tools are judged by `scope`, every other tool is refused unless it is in `allowTools`, a safe tool, or a runtime tool. The anchored family counts as path tools that write — they need a `write` grant, not an `allowTools` entry. A role that really wants a hard tool ceiling may keep a list, but only of names every host has: `read`, `grep`, `find`, `ls`, `bash`, `write`.
+Leave `tools:` out and this extension bounds the child instead: path tools are judged by `scope`, executors and always-refused tools stay refused, and other tools are filtered only by whichever optional lists are configured. Omitting `allowTools` and `denyTools` leaves non-path tools unrestricted; with `allowTools` present, a name outside it is refused; with `denyTools` present, a listed name is always refused (it may be used alone as a pure blacklist). The anchored family counts as path tools that write — they need a `write` grant, not an `allowTools` entry. A role that really wants a hard tool ceiling may keep a list, but only of names every host has: `read`, `grep`, `find`, `ls`, `bash`, `write`.
 
 **`systemPromptMode:` — use `append`.** pi-subagents prepends `<active_agent name="…"/>` to the child prompt in *both* modes, so role identity resolves either way; the difference is what else is in there. `append` keeps the harness system prompt and adds the role body. `replace` makes the role body the entire system prompt: the child loses the standard instructions it needs to use tools well.
 
@@ -184,15 +184,16 @@ Everything lives under `extend.permissions`, except `worktree` which is a siblin
 | `scope` | what may be read: `read`, `grep`, `find`, `ls` | absent = nothing readable while bash still works | relative to the session cwd, which is the worktree root |
 | `write` | what the `write` / anchored family may write | absent = same as `scope`; `[]` or `readOnly: true` = no writes | needs the `packages/…` prefix if the session cwd is the repo root |
 | `readOnly` | refuse every write | `false` | `readOnly: true` plus a `write` list in the *same* layer still means "read-only except that list" |
-| `allowTools` | extra tools beyond the path family and the safe ones | empty | not needed for the anchored family or for `todo` / `contact_supervisor` |
+| `allowTools` | tool allowlist: other tools beyond the path family and the safe ones | omitted = no allowlist restriction; an explicit list restricts to it | not needed for the anchored family or for `todo` / `contact_supervisor` |
+| `denyTools` | tool denylist, refused even if also in `allowTools` | omitted = no denylist | a union floor like `bash.deny`: no dispatch can lift an entry |
 | `budgets.deny` | how many widen-the-grant refusals before the session is stopped | `5` (5th warns, 6th stops) | only counts refusals a wider grant could fix — a wrong argument does not count |
 | `budgets.writeDeny` | same for write refusals | `2` | keep it low: a role that keeps trying to write outside its area is not going to succeed |
-| `bash.allow` | the commands it may run | empty = bash refused | matching rules are in [Step 4](#step-4-bash-what-matches-and-what-the-sandbox-stops-anyway) |
-| `bash.deny` | commands refused no matter what | empty | a union floor: no dispatch can lift an entry, and it has no cross-file reuse |
+| `bash.allow` | the commands it may run | omitted = no allowlist filter; `[]` = no command matches | matching rules are in [Step 4](#step-4-bash-what-matches-and-what-the-sandbox-stops-anyway); `bash: false` turns bash off entirely |
+| `bash.deny` | commands refused no matter what | omitted = no denylist; may be used alone as a pure blacklist | a union floor: no dispatch can lift an entry, and it has no cross-file reuse |
 | `bash.network` | outbound network for commands | `true` | set `false` to cut the network; then a command that dials out hangs rather than failing fast |
 | `worktree` | the dispatch default for `worktree` | not set = the dispatch decides | fills a missing value only; an explicit `false` in the dispatch wins |
 
-`scope` may be omitted for a role that does not know a task's paths: file access is then refused entirely and the bash allowlist still applies, so a forgotten binding fails loudly on the first read rather than silently permitting everything.
+`scope` may be omitted for a role that does not know a task's paths: file access is then refused entirely and the optional bash lists still apply, so a forgotten binding fails loudly on the first read rather than silently permitting everything.
 
 A role md that exists but cannot be parsed, or whose `extend` block is invalid, fails **closed**: every tool call is refused and the refusal names the file and the problem. A role with no md at all is different — the builtin agents have none, so a missing md leaves the policy alone.
 
@@ -221,7 +222,7 @@ What that means when you write a role:
 - a gate that must chain steps is fine as one compound **only if** every step is listed; when it is easier to own the sequence, put it in `setup.preExec` (unsandboxed, one string) or in a script the repository owns.
 
 **`bash.allow` decides whether a command may run, not what it may write.** There is no command read/write classification: `mise`, `make`, `just`, project scripts and package managers all run under the same Landlock rules. A task with a write grant gets the write scope, git's own directories, `node_modules`, the detected artefact directories and `bash.writablePaths` writable. With no write configuration the sandbox gets no writable path at all. A write outside that set is refused by the kernel while the command runs, and the failed result says `[sandbox] <path> is outside the writes the parent granted (<granted paths>) — a permission, not a filesystem fault`, pointing at `writablePaths` or a wider write scope.
-A write that lands in one of those paths still needs the command itself to be in `bash.allow`: the grant says where a process may write, not that it may run. mise's own state directory is pointed inside the sandbox (when the worktree has a `mise.toml`), so a task that writes state does not write it to the host — and the tool install directory is not granted either, so `mise` may run the tasks but cannot install a tool. Install tools from the parent session.
+A write that lands in one of those paths still needs the command to survive the configured bash lists: the grant says where a process may write, not that it may run. When `bash.allow` is omitted there is no allowlist to satisfy; when present the command must match it, and `bash.deny` is a separate hard floor. mise's own state directory is pointed inside the sandbox (when the worktree has a `mise.toml`), so a task that writes state does not write it to the host — and the tool install directory is not granted either, so `mise` may run the tasks but cannot install a tool. Install tools from the parent session.
 
 **Network is on by default and cut structurally only with `bash.network: false`.** Then only listed network tools are refused up front (a refusal is friendlier than a hang); anything else that dials out — including a `mise` task — has its packets dropped inside the namespace, so it hangs or times out rather than telling you it was the network.
 
@@ -301,7 +302,7 @@ subagent(
 
 `extensionBindings` is a top-level parameter of `subagent` only: a `tasks` item, a `chain` step and a workflow script cannot carry it. That is the reason to put the policy in the role md — a fan-out has nowhere else to put it.
 
-The dispatch spells the same fields differently from the role md: `writeScope` and `maxDenies` / `maxWriteDenies` instead of `write` and `budgets.deny` / `budgets.writeDeny`, and it nests them under `permissions`. Those spellings are not interchangeable. A field the dispatch names replaces the md's list; `bash.deny` is unioned and no dispatch can narrow it; an explicit empty array in a dispatch empties that column.
+The dispatch spells the same fields differently from the role md: `writeScope` and `maxDenies` / `maxWriteDenies` instead of `write` and `budgets.deny` / `budgets.writeDeny`, and it nests them under `permissions`. Those spellings are not interchangeable. A field the dispatch names replaces the md's list (`allowTools`, `bash.allow`, `bash.writablePaths`); `bash.deny` and `denyTools` are unioned and no dispatch can narrow them; an explicit empty array in a dispatch empties that replaced column, while omitting it means no list at all.
 
 ## Where the details are
 

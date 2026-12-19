@@ -30,6 +30,7 @@ export interface RolePolicy {
 	writeScope?: string[];
 	readOnly?: boolean;
 	allowTools?: string[];
+	denyTools?: string[];
 	maxDenies?: number;
 	maxWriteDenies?: number;
 	bash?: RoleBashPolicy;
@@ -265,7 +266,7 @@ export function readExtendBlock(file: string): { block?: Record<string, unknown>
 }
 
 const TOP_LEVEL_KEYS = new Set(["permissions", "worktree", "setup", "output"]);
-const PERMISSION_KEYS = new Set(["scope", "write", "readOnly", "allowTools", "budgets", "bash"]);
+const PERMISSION_KEYS = new Set(["scope", "write", "readOnly", "allowTools", "denyTools", "budgets", "bash"]);
 
 /** permissions → 现有策略字段；写错的键报出来并省掉，不让坏值混进策略。 */
 export function policyFromBlock(block: Record<string, unknown>): { policy?: RolePolicy; problems: string[] } {
@@ -283,7 +284,7 @@ export function policyFromBlock(block: Record<string, unknown>): { policy?: Role
 	}
 	if (!permissions) return { policy, problems };
 
-	const stringList = (key: "scope" | "write" | "allowTools"): string[] | undefined => {
+	const stringList = (key: "scope" | "write" | "allowTools" | "denyTools"): string[] | undefined => {
 		const value = permissions[key];
 		if (value === undefined) return undefined;
 		if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
@@ -298,6 +299,8 @@ export function policyFromBlock(block: Record<string, unknown>): { policy?: Role
 	if (write) policy.writeScope = write;
 	const allowTools = stringList("allowTools");
 	if (allowTools) policy.allowTools = allowTools;
+	const denyTools = stringList("denyTools");
+	if (denyTools) policy.denyTools = denyTools;
 
 	if (permissions.readOnly !== undefined) {
 		if (typeof permissions.readOnly === "boolean") policy.readOnly = permissions.readOnly;
