@@ -1,6 +1,6 @@
 ---
 name: pi-subagents-extend
-description: Use when a delegated pi-subagents subagent must stay inside a file and command scope, or when each code area needs its own role. Write the role once in its agent definition (`.pi/agents/<role>.md`, an `extend:` block) and dispatch with `agent`, `model`, `task` only. This skill answers the questions that decide whether that role actually bites - which file has to load the extension, which frontmatter fields to keep or delete, what `bash.allow` matches, what the sandbox stops on its own, and how to prove the role is in force. Every out-of-scope tool call is refused and the refusal names the file that decided it.
+description: Use when a delegated pi-subagents subagent must stay inside a file and command scope, or when each code area needs its own role. Write the role once in its agent definition (`.pi/agents/<role>.md`, an `extend:` block) and dispatch with `agent`, `model`, `task` only. This skill answers the questions that decide whether that role actually bites - which file has to load the extension, which frontmatter fields to keep or delete, what the bash allow/deny lists match, what the sandbox stops on its own, and how to prove the role is in force. Every out-of-scope tool call is refused and the refusal names the file that decided it.
 ---
 
 # pi-subagents-extend: keep a subagent inside its task
@@ -60,7 +60,6 @@ extend:
   permissions:
     scope: ["lib/router/**", "lib/session-id.ts"]
     write: ["lib/router/**"]
-    allowTools: ["read", "grep", "find", "ls", "bash", "write"]
     budgets:
       deny: 5
       writeDeny: 2
@@ -188,7 +187,7 @@ Everything lives under `extend.permissions`, except `worktree` which is a siblin
 | `denyTools` | tool denylist, refused even if also in `allowTools` | omitted = no denylist | a union floor like `bash.deny`: no dispatch can lift an entry |
 | `budgets.deny` | how many widen-the-grant refusals before the session is stopped | `5` (5th warns, 6th stops) | only counts refusals a wider grant could fix — a wrong argument does not count |
 | `budgets.writeDeny` | same for write refusals | `2` | keep it low: a role that keeps trying to write outside its area is not going to succeed |
-| `bash.allow` | the commands it may run | omitted = no allowlist filter; `[]` = no command matches | matching rules are in [Step 4](#step-4-bash-what-matches-and-what-the-sandbox-stops-anyway); `bash: false` turns bash off entirely |
+| `bash.allow` | the commands it may run | omitted = no allowlist filter; `[]` = no command matches | matching rules are in [Step 4](#step-4-bash-which-lists-apply-what-matches-and-what-the-sandbox-stops-anyway); `bash: false` turns bash off entirely |
 | `bash.deny` | commands refused no matter what | omitted = no denylist; may be used alone as a pure blacklist | a union floor: no dispatch can lift an entry, and it has no cross-file reuse |
 | `bash.network` | outbound network for commands | `true` | set `false` to cut the network; then a command that dials out hangs rather than failing fast |
 | `worktree` | the dispatch default for `worktree` | not set = the dispatch decides | fills a missing value only; an explicit `false` in the dispatch wins |
@@ -197,9 +196,9 @@ Everything lives under `extend.permissions`, except `worktree` which is a siblin
 
 A role md that exists but cannot be parsed, or whose `extend` block is invalid, fails **closed**: every tool call is refused and the refusal names the file and the problem. A role with no md at all is different — the builtin agents have none, so a missing md leaves the policy alone.
 
-## Step 4: bash: what matches, and what the sandbox stops anyway
+## Step 4: bash: which lists apply, what matches, and what the sandbox stops anyway
 
-**`bash.allow` matches tokens, not string prefixes.** An entry matches when its tokens equal the command's leading tokens, one for one. So:
+Both bash lists are optional: with neither `bash.allow` nor `bash.deny`, no command is filtered (every command still runs under the sandbox; `bash: false` is the switch that turns bash off); with only `bash.deny`, it is a pure blacklist; with `bash.allow` present, commands must match that allowlist and still survive `bash.deny`. When `bash.allow` is present, it **matches tokens, not string prefixes**. An entry matches when its tokens equal the command's leading tokens, one for one. So:
 
 - `"mise run check"` does **not** match `mise run check:admin` — different token, no match, no accidental widening;
 - `"mise run test:policy"` matches only that task;
@@ -207,29 +206,29 @@ A role md that exists but cannot be parsed, or whose `extend` block is invalid, 
 - a leading `VAR=value` is stripped before the comparison, so an allowed program cannot be hidden behind an assignment;
 - `re:<pattern>` is a full-match regular expression when the entry starts with `re:` — that is how one entry covers a family: `re:mise run test:(policy|paths|bash)`.
 
-**Connectors are judged segment by segment.** `&&`, `||`, `|`, `|&` and `;` split the command, and every segment must match `bash.allow` on its own and survive the deny floor. So `git status && git diff` runs when both entries exist, `echo a | rg b` runs, and `git status && git commit` is still refused — the second segment hits a deny entry. A refusal names the segment: `command not in the allowlist: "cat /etc/passwd" (the segment "cat /etc/passwd" of "git status; cat /etc/passwd")`. Redirects are **not** segment boundaries: `>`, `>>`, `2>` stay inside their segment, so `pnpm run build 2>/dev/null` matches an entry of `pnpm run build`.
+**Connectors are judged segment by segment.** `&&`, `||`, `|`, `|&` and `;` split the command, and every segment must match `bash.allow` on its own if that list is configured, and every segment must survive `bash.deny`. So with the lists configured, `git status && git diff` runs when both entries exist, `echo a | rg b` runs, and `git status && git commit` is still refused — the second segment hits a deny entry. A refusal names the segment: `command not in the allowlist: "cat /etc/passwd" (the segment "cat /etc/passwd" of "git status; cat /etc/passwd")`. Redirects are **not** segment boundaries: `>`, `>>`, `2>` stay inside their segment, so `pnpm run build 2>/dev/null` matches an entry of `pnpm run build`.
 
-**What is refused outright** is anything that runs a command the judge never sees: command substitution (`$(…)` or a backtick, inside double quotes too), a subshell (`( )`), a background job (`&` that is not `&&` or `2>&1`), a heredoc (`<<`), a literal newline, a backslash escape, an unbalanced quote. Each is refused whole with `<what> is not allowed — it runs a command the allowlist never sees`, and each is a usage error: it does not consume the deny budget. A compound whose segment is merely unlisted *does* consume it — that is a grant mismatch, which the parent can fix.
+**What is refused outright** is anything that runs a command the judge never sees: command substitution (`$(…)` or a backtick, inside double quotes too), a subshell (`( )`), a background job (`&` that is not `&&` or `2>&1`), a heredoc (`<<`), a literal newline, a backslash escape, an unbalanced quote. Each is refused whole with `<what> is not allowed — it runs a command the allowlist never sees`, and each is a usage error: it does not consume the deny budget. A compound whose segment is refused by a configured `bash.allow` *does* consume it — that is a grant mismatch, which the parent can fix; a segment matched by `bash.deny` is a hard rule and does not.
 
 Quoting follows bash, since the command ends up in `bash -lc <command>`: inside single quotes nothing is special, and inside double quotes only `$` and a backtick still expand, so those two are refused there as well. Measured: `rg 'a|b' web`, `rg "a|b" web`, `node -e 'console.log(1)'`, `python3 -c "print(1)"` and `echo "a; b"` all pass; `echo "$HOME"` does not.
 
 What that means when you write a role:
 
-- every segment of a compound needs its own entry: `"git status"` plus `"git diff"` covers `git status && git diff`, and a `re:` entry is matched per segment, not against the whole line;
+- when you configure `bash.allow`, every segment of a compound needs its own entry: `"git status"` plus `"git diff"` covers `git status && git diff`, and a `re:` entry is matched per segment, not against the whole line; with deny-only, unlisted segments run unless they hit `bash.deny`;
 - an entry that itself contains `$(`, a backtick, `(`, `)` or a bare `&` can never match — dead weight, since that command is refused before matching;
 - a leading `VAR=value` is stripped before comparison, so an allowed program cannot be hidden behind an assignment (and a known-dangerous name such as `NODE_OPTIONS` is refused by name);
 - `cmd > file` passes this layer — whether the write lands is Landlock's answer, decided by the write grant, not by the command text. Writing deliverables is still the `write` tool's job, where the path is judged before anything runs;
-- a gate that must chain steps is fine as one compound **only if** every step is listed; when it is easier to own the sequence, put it in `setup.preExec` (unsandboxed, one string) or in a script the repository owns.
+- a gate that must chain steps is fine as one compound **only if** every step is listed when `bash.allow` is in force (with deny-only, just ensure no segment hits the deny floor); when it is easier to own the sequence, put it in `setup.preExec` (unsandboxed, one string) or in a script the repository owns.
 
-**`bash.allow` decides whether a command may run, not what it may write.** There is no command read/write classification: `mise`, `make`, `just`, project scripts and package managers all run under the same Landlock rules. A task with a write grant gets the write scope, git's own directories, `node_modules`, the detected artefact directories and `bash.writablePaths` writable. With no write configuration the sandbox gets no writable path at all. A write outside that set is refused by the kernel while the command runs, and the failed result says `[sandbox] <path> is outside the writes the parent granted (<granted paths>) — a permission, not a filesystem fault`, pointing at `writablePaths` or a wider write scope.
+**The bash lists decide whether a command may run, not what it may write.** There is no command read/write classification: `mise`, `make`, `just`, project scripts and package managers all run under the same Landlock rules. A task with a write grant gets the write scope, git's own directories, `node_modules`, the detected artefact directories and `bash.writablePaths` writable. With no write configuration the sandbox gets no writable path at all. A write outside that set is refused by the kernel while the command runs, and the failed result says `[sandbox] <path> is outside the writes the parent granted (<granted paths>) — a permission, not a filesystem fault`, pointing at `writablePaths` or a wider write scope.
 A write that lands in one of those paths still needs the command to survive the configured bash lists: the grant says where a process may write, not that it may run. When `bash.allow` is omitted there is no allowlist to satisfy; when present the command must match it, and `bash.deny` is a separate hard floor. mise's own state directory is pointed inside the sandbox (when the worktree has a `mise.toml`), so a task that writes state does not write it to the host — and the tool install directory is not granted either, so `mise` may run the tasks but cannot install a tool. Install tools from the parent session.
 
 **Network is on by default and cut structurally only with `bash.network: false`.** Then only listed network tools are refused up front (a refusal is friendlier than a hang); anything else that dials out — including a `mise` task — has its packets dropped inside the namespace, so it hangs or times out rather than telling you it was the network.
 
-**The deny floor is copied into every md.** Nine entries, identical in each role that has bash: history rewrites (`commit`, `push`, `rebase`, `merge`, `reset`, `clean`, `checkout`, `restore`) and `rm -rf`. There is no `include`, no `extends`, no project-level floor file: the role md is the only place a default can live, and `deny` is the one field a dispatch cannot lift. Copy the block verbatim into every role that has bash; the list is short enough to keep nine copies honest, and a role that loses an entry is one that can commit or push.
+**The deny floor is copied into every md.** Nine entries, identical in each role that has bash: history rewrites (`commit`, `push`, `rebase`, `merge`, `reset`, `clean`, `checkout`, `restore`) and `rm -rf`. There is no `include`, no `extends`, no project-level floor file: the role md is the only place a default can live, and `bash.deny` and `denyTools` are fields no dispatch can lift. Copy the block verbatim into every role that has bash; the list is short enough to keep nine copies honest, and a role that loses an entry is one that can commit or push.
 
-**Never put a shell in `bash.allow`.** `sh` and `bash` make the entire list optional: `sh -c "<anything>"`
-is one allowed command, and everything inside it is a command the judge never sees. No gate needs one —
+**Never put a shell in `bash.allow`.** When an allowlist is in force, `sh` and `bash` make the entire list decoration: `sh -c "<anything>"`
+is one allowed command, and everything inside it is a command the judge never sees. With deny-only, deny `sh` and `bash` too if you rely on the deny list rather than the sandbox. No gate needs one —
 a sequence belongs in `setup.preExec` or in a repository script, and both run outside the sandbox. The
 same applies, less absolutely, to interpreters: `node`/`python3` are there only when a gate requires them
 (running .ts test files, say), and while they are, `node -e "…"` is not a `git commit` segment either, so
@@ -245,7 +244,7 @@ Policy that is loaded but not applied looks exactly like policy that works, unti
 4. **The child can read back its limits.** Every child with a configuration gets one prompt section
    describing the effective policy — the `## Confinement` block, see
    [what the child is told](../../../../docs/usage.md#what-the-child-is-told). Ask it to repeat that block: it
-   is derived from the merged policy, so it tells you which scope, allowlist and budgets were actually
+   is derived from the merged policy, so it tells you which scope, tool and bash lists, and budgets were actually
    applied, and an empty answer means the wiring never ran.
 
 Do the same once with `async: false` if you dispatch foreground children — that is the shape where the extension is missing entirely, and nothing in the parent session shows it.
