@@ -9,7 +9,7 @@ description: When AGENTS.md mixes in main-agent-only content — delegation disc
 
 This skill solves that: **the main agent sees everything, a subagent sees the version with the main-agent-only parts removed.**
 
-The file scope and the bash allowlist are in `pi-subagents-extend`, the probe criteria are in `pi-subagents-extend-probes`. The three are independent, so you can use only one of them.
+The file scope and the bash lists are in `pi-subagents-extend`, the probe criteria are in `pi-subagents-extend-probes`. The three are independent, so you can use only one of them.
 
 A subagent installing dependencies in a `worktree` is a separate matter (`worktreeSetupHook`), also covered by `pi-subagents-extend`.
 
@@ -70,7 +70,7 @@ Three entry points are wrapped, and they are loaded differently, **so do not dec
 
 | Entry point | Who loads it | Behaviour |
 | --- | --- | --- |
-| `src/index.ts` | the agent's `subagentOnlyExtensions` + ambient loading | the permission scope and the bash allowlist (not covered here) |
+| `src/index.ts` | the agent's `subagentOnlyExtensions` + ambient loading | the permission scope and the tool/bash lists (not covered here) |
 | `src/main-context.ts` | ambient loading only (`pi.extensions` in `package.json`, i.e. the project `.pi/extensions/` symlink or a global install) | injects `.pi/main-only.md` in the main session; in a background subagent it strips the markers instead |
 | `src/child-context.ts` | declared only by the agent's `subagentOnlyExtensions` | strips the markers, never injects |
 
