@@ -9,14 +9,15 @@
 // prefers in a sandboxed child, and are removed on exit / signal.
 
 import assert from "node:assert/strict"
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { injectMainOnly, stripMarkedSections, unbalancedWarning } from "../../src/context-scope.ts"
-import { ensureDeliverableLink, mainRepoRoot } from "../../src/deliverable.ts"
+import { mainRepoRoot } from "../../src/deliverable.ts"
 import { extractCallConfig } from "../../src/policy/payload.ts"
 import { agentMdDirs, BINDING_NAMESPACE, BINDING_VERSION, bindingKey, outputFromBlock, policyFromBlock, readExtendBlock, resolveAgentFile, setupFromBlock, worktreeFromBlock } from "../../src/role-config.ts"
 import { wireDeliverable } from "../../src/wiring/agent-start.ts"
+import { reportTarget } from "../../src/handoff.ts"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const packageRoot = join(here, "..", "..")
@@ -25,8 +26,14 @@ const stateRoot = join(worktreeRoot, ".test-state")
 mkdirSync(stateRoot, { recursive: true })
 const root = realpathSync.native(mkdtempSync(join(stateRoot, "unit-role-")))
 
+// Reports live under PI_CODING_AGENT_DIR now; keep them inside the scratch tree.
+const previousAgentDir = process.env.PI_CODING_AGENT_DIR
+process.env.PI_CODING_AGENT_DIR = join(root, "agent")
+
 const restore = (): void => {
   rmSync(root, { recursive: true, force: true })
+  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR
+  else process.env.PI_CODING_AGENT_DIR = previousAgentDir
 }
 process.on("exit", restore)
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
@@ -275,38 +282,17 @@ console.log("pi-subagents-extend role/deliverable/context unit")
   ok("a git-free directory resolves through the final cwd tier")
 }
 
-// 10. The child-side link points at the real file on the main side.
-{
-  const caseRoot = join(root, "link")
-  const child = join(caseRoot, "child")
-  const main = join(caseRoot, "main")
-  mkdirSync(child, { recursive: true })
-  mkdirSync(main, { recursive: true })
-
-  const first = ensureDeliverableLink(child, main, "notes/out.md")
-  assert.equal(first.action, "created", "the link is created on the child side")
-  assert.equal(first.linkPath, join(child, "notes", "out.md"))
-  assert.equal(first.targetPath, join(main, "notes", "out.md"))
-  assert.equal(readlinkSync(first.linkPath), first.targetPath, "it points into the main checkout")
-  assert.ok(lstatSync(first.linkPath).isSymbolicLink())
-
-  const second = ensureDeliverableLink(child, main, "notes/out.md")
-  assert.equal(second.action, "reused", "a second call does not rewrite it")
-  ok("ensureDeliverableLink links the child path to the main-side file")
-}
 
 // 11. A directory at the deliverable path never becomes a write grant.
 {
   const caseRoot = join(root, "wire-directory")
-  const target = join(caseRoot, "dist")
+  const target = reportTarget(caseRoot, "agent", "dist")
   mkdirSync(target, { recursive: true })
   writeFileSync(join(target, "keep.txt"), "keep\n")
   const policy = { absoluteWrite: [] as string[] }
   const warnings: string[] = []
 
-  const result = withoutGit(() =>
-    wireDeliverable(caseRoot, { output: { deliverable: "dist" } }, policy, (m) => warnings.push(m)),
-  )
+  const result = wireDeliverable(caseRoot, { output: { deliverable: "dist" } }, policy, (m) => warnings.push(m))
   assert.deepEqual(policy.absoluteWrite, [], "a directory opens no write grant")
   assert.equal(result.deliverable, undefined, "a refused deliverable is not announced")
   assert.ok(
@@ -323,17 +309,17 @@ console.log("pi-subagents-extend role/deliverable/context unit")
   const outside = join(root, "wire-parent-outside")
   mkdirSync(caseRoot, { recursive: true })
   mkdirSync(outside, { recursive: true })
-  symlinkSync(outside, join(caseRoot, ".pi"), "dir")
   const deliverable = ".pi/reports/review.md"
+  const target = reportTarget(caseRoot, "agent", deliverable)
+  mkdirSync(join(dirname(dirname(target)), ".pi"), { recursive: true })
+  symlinkSync(outside, dirname(target), "dir")
   const policy = { absoluteWrite: [] as string[] }
   const warnings: string[] = []
 
-  const result = withoutGit(() =>
-    wireDeliverable(caseRoot, { output: { deliverable } }, policy, (m) => warnings.push(m)),
-  )
+  const result = wireDeliverable(caseRoot, { output: { deliverable } }, policy, (m) => warnings.push(m))
   assert.deepEqual(policy.absoluteWrite, [], "no outside file is granted")
   assert.equal(result.deliverable, undefined, "a refused deliverable is not announced")
-  assert.equal(existsSync(join(outside, "reports", "review.md")), false, "the outside file was never created")
+  assert.equal(existsSync(join(outside, "review.md")), false, "the outside file was never created")
   assert.ok(
     warnings.some((m) => m.includes(deliverable) && m.includes(outside)),
     warnings.join("\n"),

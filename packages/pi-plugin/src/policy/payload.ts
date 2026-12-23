@@ -101,7 +101,7 @@ export function positiveInt(value: unknown): number {
 export const PAYLOAD_IGNORED_KEYS = ["setup", "output"] as const;
 
 /** 命名空间层站在 permissions 旁边的块级键；不进策略，交给 worktree 决策。 */
-export const NAMESPACE_BLOCK_KEYS = ["worktree"] as const;
+export const NAMESPACE_BLOCK_KEYS = ["worktree", "brief", "handoff"] as const;
 /** 命名空间层能识别的全部键；其余键一律拒绝，免得拼写错误被静默忽略。 */
 export const NAMESPACE_KEYS = ["permissions", ...NAMESPACE_BLOCK_KEYS, ...PAYLOAD_IGNORED_KEYS] as const;
 /** 从 PI_SUBAGENT_EXTENSION_BINDINGS 里取本扩展的 namespace 配置对象；版本不匹配一律拒绝。 */
@@ -169,6 +169,25 @@ export function extractCallConfig(raw: string | undefined): CallConfigResult {
 	// 派单载荷和角色 md 的 extend.permissions 是同一个对象；扁平写法不是「少一层语法糖」，
 	// 而是另一份契约。放过它会在用户照文档写对时反而拒绝，所以这里只认一层 permissions。
 	if (!Object.hasOwn(namespace, "permissions")) {
+		// 只有块键、没有 permissions 的命名空间是合法的：父代理注入的 handoff 块
+		// 不能靠伪造一份 permissions 才不被整份拒绝。先校验未知键，再看有没有
+		// 块/忽略键——有则只交回 blocks（没有 config，上层保持策略不激活）；
+		// 没有则维持原来的 missing "permissions" 错误，拼错的键不会被当成配置。
+		const knownNonPerms = [...NAMESPACE_BLOCK_KEYS, ...PAYLOAD_IGNORED_KEYS];
+		if (knownNonPerms.some((name) => Object.hasOwn(namespace, name))) {
+			const unknownNamespace = Object.keys(namespace).filter(
+				(name) => !(NAMESPACE_KEYS as readonly string[]).includes(name),
+			);
+			if (unknownNamespace.length > 0) {
+				return { error: unknownNamespaceKeysError(unknownNamespace, `extensionBindings ${key}`) };
+			}
+			const blocks: Record<string, unknown> = Object.create(null);
+			for (const name of NAMESPACE_BLOCK_KEYS) {
+				if (Object.hasOwn(namespace, name)) blocks[name] = namespace[name];
+			}
+			const ignored = PAYLOAD_IGNORED_KEYS.filter((name) => Object.hasOwn(namespace, name));
+			return { blocks, ignored: [...ignored] };
+		}
 		return {
 			error: `extensionBindings ${key}: missing "permissions" object; the namespace key must contain a permissions object; expected ${expected}; everything is refused`,
 		};

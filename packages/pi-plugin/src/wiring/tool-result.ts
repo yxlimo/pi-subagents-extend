@@ -1,5 +1,6 @@
 import type { ToolResultEvent, ToolResultEventResult } from "@earendil-works/pi-coding-agent";
 import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { handoffHintFor, withHint } from "../handoff-hint.ts";
 import { unreachableCommandNote } from "../notices.ts";
 import { cpuStallNote, networkFailureNote, writeRefusalNote } from "../sandbox-note.ts";
@@ -54,8 +55,22 @@ export function annotateToolResult(w: Wiring, event: ToolResultEvent): ToolResul
 			}
 		}
 	}
+	// 派单报告注解不是沙箱注解：不受 isError 门控，有记账就追加、追加完就删条目。
+	// 文本里已经有同一标记时不重复追加（重复投递的 tool_result 只删条目）。
+	const dispatch = w.dispatchReports?.get(event.toolCallId);
+	let dispatchHint: string | undefined;
+	if (dispatch) {
+		w.dispatchReports.delete(event.toolCallId);
+		if (!text.includes("[handoff] child report") && !text.includes("[handoff] child reports directory")) {
+			dispatchHint =
+				dispatch.reports.length > 0
+					? dispatch.reports.map((path) => `[handoff] child report: ${path}`).join("\n")
+					: `[handoff] child reports directory: ${join(dispatch.root, "reports")}`;
+		}
+	}
 	const hints = [
 		handoffHintFor(text),
+		dispatchHint,
 		// 两道注解都以「这条命令真的失败了」为前提。不看 isError 时，成功命令的**输出内容**里
 		// 出现 EACCES / ENETUNREACH 字样也会命中：实测一个子代理跑 `git diff`，diff 正文里
 		// 含这些字符串，于是它自己的一份正确改动被追加了「这在授权之外，去要 writablePaths」。

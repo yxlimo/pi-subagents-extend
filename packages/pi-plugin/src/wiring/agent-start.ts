@@ -4,7 +4,8 @@ import { closeSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, 
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { DenyCounter } from "../budgets.ts";
-import { deliverableTarget, ensureDeliverableLink, mainRepoRoot } from "../deliverable.ts";
+import { mainRepoRoot } from "../deliverable.ts";
+import { inspectHandoffBlocks, repoHandoffRoot, reportTarget } from "../handoff.ts";
 import { SCOPE_SECTION, scopeText } from "../scope-prompt.ts";
 import { canonical } from "../paths/index.ts";
 import { denyAll } from "../policy/index.ts";
@@ -23,9 +24,9 @@ import type { Wiring } from "./context.ts";
  */
 
 /**
- * 交付物授权只给主检出里的一个普通文件：目录会把整棵子树变成写面，软链会把授权指到树外。
+ * 报告授权只给 handoff 根里的一个普通文件：目录会把整棵子树变成写面，软链会把授权指到根外。
  * 不存在时用 wx 落位——检查和落位之间被换成软链就宁可失败，绝不跟着链接写。
- * 落位前后都按 canonical 的主检出根做边界检查：先挡住软链父目录，再校验最终授权。
+ * 落位前后都按 canonical 的 handoff 根做边界检查：先挡住软链父目录，再校验最终授权。
  */
 function deliverableGrant(target: string, root: string, warn: (message: string) => void): string | undefined {
 	let stat: ReturnType<typeof lstatSync> | undefined;
@@ -40,20 +41,19 @@ function deliverableGrant(target: string, root: string, warn: (message: string) 
 	if (stat) {
 		if (stat.isSymbolicLink() || !stat.isFile()) {
 			const kind = stat.isSymbolicLink() ? "a symbolic link" : "a directory or special file";
-			warn(`pi-subagents-extend: deliverable ${target} is not a regular file (${kind}); granting nothing (a directory would open its whole subtree, a link could point outside the main checkout)`);
+			warn(`pi-subagents-extend: deliverable ${target} is not a regular file (${kind}); granting nothing (a directory would open its whole subtree, a link could point outside the handoff root)`);
 			return undefined;
 		}
 	}
 
 	const rootCanonical = canonical(root);
-	const insideCheckout = (candidate: string): boolean =>
+	const insideRoot = (candidate: string): boolean =>
 		candidate === rootCanonical || candidate.startsWith(rootCanonical + sep);
 
-	// 落位前先解析父目录（取最深已存在祖先）：软链父目录会把新文件写到主检出之外。
-	// 旧的 realpathSync(grant) !== resolve(grant) 是空操作——grant 已由 canonical 解析，两边必然相等。
+	// 落位前先解析父目录（取最深已存在祖先）：软链父目录会把新文件写到 handoff 根之外。
 	const parentCanonical = canonical(dirname(target));
-	if (!insideCheckout(parentCanonical)) {
-		warn(`pi-subagents-extend: deliverable ${target} resolves outside the main checkout (${join(parentCanonical, basename(target))}); granting nothing`);
+	if (!insideRoot(parentCanonical)) {
+		warn(`pi-subagents-extend: deliverable ${target} resolves outside the handoff root (${join(parentCanonical, basename(target))}); granting nothing`);
 		return undefined;
 	}
 
@@ -69,44 +69,42 @@ function deliverableGrant(target: string, root: string, warn: (message: string) 
 	}
 
 	const grant = canonical(target);
-	if (!insideCheckout(grant)) {
-		warn(`pi-subagents-extend: deliverable ${target} resolves outside the main checkout (${grant}); granting nothing`);
+	if (!insideRoot(grant)) {
+		warn(`pi-subagents-extend: deliverable ${target} resolves outside the handoff root (${grant}); granting nothing`);
 		return undefined;
 	}
 	return grant;
 }
 
 /**
- * output.deliverable 的接线：建软链、把真实文件加进写授权、并返回相对路径给 scope 摘要。
- * 抽成具名函数是为了让阶段 3 的测试能直接走同一条路径，而不是复制一份判定。
+ * output.deliverable 的接线：报告真实路径一律落在 handoff 根下（repo 外），
+ * 不再在主检出建文件、也不在子工作树放软链。把那一个文件加进写授权，
+ * 并把绝对路径交给 scope 摘要。role 缺省时用 "agent" 占位（wireAgentStart 总会传）。
+ * handoffRoot 选项来自派单的 handoff 块（检视校验后），缺席时 reportTarget 回退到
+ * repoHandoffRoot(cwd)。
  */
 export function wireDeliverable(
 	cwd: string,
 	block: Record<string, unknown> | undefined,
 	policy: { absoluteWrite: string[] },
 	warn: (message: string) => void,
-): { link?: ReturnType<typeof ensureDeliverableLink>; target?: string; deliverable?: string } {
+	options?: { role?: string; handoffRoot?: string },
+): { target?: string; deliverable?: string } {
 	setDeliverableTargetPath(undefined);
 	const { output, problems } = outputFromBlock(block ?? {});
 	for (const problem of problems) warn(`pi-subagents-extend: ${problem}`);
 	if (!output?.deliverable) return {};
-	const deliverable = output.deliverable;
-	const anchor = mainRepoRoot(cwd);
-	if (anchor.root === null) {
-		warn(`pi-subagents-extend: cannot locate the main repository from ${cwd}; tried: ${anchor.tried.join(" | ")}`);
-		return {};
-	}
-	const link = ensureDeliverableLink(cwd, anchor.root, deliverable);
-	if ("warning" in link) warn(`pi-subagents-extend: ${link.warning}`);
-	const target = deliverableTarget(anchor.root, deliverable);
-	const grant = deliverableGrant(target, anchor.root, warn);
-	// 授权没成功就不把相对路径交回去：摘要里那条 Deliverable 是「写这里」，说一个写不进去的
+	const root = options?.handoffRoot ?? repoHandoffRoot(cwd);
+	const target = reportTarget(cwd, options?.role ?? "agent", output.deliverable, root);
+	const grant = deliverableGrant(target, root, warn);
+	// 授权没成功就不宣告交付物：摘要里那条 Deliverable 是「写这里」，说一个写不进去的
 	// 路径等于给子代理一条注定被拒的指令。
-	if (!grant) return { link, target };
+	if (!grant) return { target };
 	if (!policy.absoluteWrite.includes(grant)) policy.absoluteWrite.push(grant);
 	setDeliverableTargetPath(grant);
-	return { link, target, deliverable };
+	return { target: grant, deliverable: grant };
 }
+
 
 /** 会话级记住 nodeModules 的选择；写在拒绝文案里的提示只在 keep / 缺席时给，remove 后给就是假提示。 */
 let worktreeNodeModules: "keep" | "remove" = "keep";
@@ -264,6 +262,7 @@ export async function wireAgentStart(w: Wiring, event: BeforeAgentStartEvent, ct
 		process.env.PI_SUBAGENT_CHILD === "1" ||
 		w.call.config !== undefined ||
 		w.call.error !== undefined ||
+		(w.call.blocks !== undefined && Object.keys(w.call.blocks).length > 0) ||
 		parseRoleName(prompt) !== null ||
 		resolveRoleFromPrompt(prompt, cwd, homedir()).role !== null;
 	if (!child) {
@@ -293,6 +292,15 @@ export async function wireAgentStart(w: Wiring, event: BeforeAgentStartEvent, ct
 		for (const name of w.call.ignored ?? []) {
 			const mdKey = name === "setup" ? "setup.preExec" : "output.deliverable";
 			w.uiWarning?.(`pi-subagents-extend: ${name} in extensionBindings is ignored; put ${mdKey} in the role md`);
+		}
+		// 块检视（brief / handoff）：坏值只告警并回退，不让整份派单作废；
+		// 告警只发一次，没认出角色提前返回的发射下次进来也不重复。
+		const blockInfo = inspectHandoffBlocks(w.call.blocks, cwd);
+		w.brief = blockInfo.brief;
+		w.childHandoffRoot = blockInfo.handoffRoot;
+		if (!w.blockWarningsEmitted) {
+			for (const warning of blockInfo.warnings) w.uiWarning?.(warning);
+			w.blockWarningsEmitted = true;
 		}
 		const home = homedir();
 		// 标签找不到时再用正文探针认角色（systemPromptMode: replace 会丢标签）。
@@ -348,12 +356,10 @@ export async function wireAgentStart(w: Wiring, event: BeforeAgentStartEvent, ct
 			w.roleSource = `role md ${file}`;
 			w.applyRoleBaseline();
 		}
-		const delivered = wireDeliverable(
-			cwd,
-			read.block,
-			w.policy,
-			(message) => w.uiWarning?.(message),
-		);
+		const delivered = wireDeliverable(cwd, read.block, w.policy, (message) => w.uiWarning?.(message), {
+			role,
+			handoffRoot: w.childHandoffRoot,
+		});
 		wireWorktree(cwd, read.block, (message) => w.uiWarning?.(message));
 		await wirePreExec(cwd, read.block, (message) => w.uiWarning?.(message));
 
@@ -375,7 +381,7 @@ export async function wireAgentStart(w: Wiring, event: BeforeAgentStartEvent, ct
 						: {}),
 					budgets: { deny: w.policy.maxDenies, write: w.policy.maxWriteDenies },
 					...(delivered.target && delivered.deliverable
-						? { deliverable: { short: delivered.deliverable, target: delivered.target } }
+						? { deliverable: { target: delivered.target } }
 						: {}),
 				}),
 			};

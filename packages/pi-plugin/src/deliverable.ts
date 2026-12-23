@@ -1,10 +1,10 @@
 /**
- * 子工作树里的交付物：真实文件落在主仓库，子工作树侧只放一个指过去的符号链接。
- * 主仓库锚点按四级依次尝试；都没有证据时退回会话 cwd，cwd 本身不可用才报 null。
+ * 主仓库锚点：主仓库路径按四级依次尝试，都没有证据时退回会话 cwd。
+ * handoff 报告与任务书的路径逻辑在 handoff.ts；这里只留主仓库定位与交付物路径安全规则。
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 export type MainRepoAnchor =
@@ -107,7 +107,7 @@ const gitDirFromFile = (cwd: string, tried: string[]): string | undefined => {
 	return resolve(cwd, match[1]);
 };
 
-const isSafeDeliverable = (deliverable: string): boolean =>
+export const isSafeDeliverable = (deliverable: string): boolean =>
 	deliverable.length > 0 &&
 	!isAbsolute(deliverable) &&
 	!/^[a-zA-Z]:[\\/]/.test(deliverable) &&
@@ -115,102 +115,3 @@ const isSafeDeliverable = (deliverable: string): boolean =>
 	!deliverable.includes("\0");
 
 /** 配置里的交付物必须是工作树之内的相对路径。 */
-const assertSafeDeliverable = (deliverable: string): void => {
-	if (!isSafeDeliverable(deliverable)) {
-		throw new Error(`invalid deliverable "${deliverable}": expected a relative path inside the worktree`);
-	}
-};
-
-export type LinkResult =
-	| { action: "none"; reason: "same-directory"; linkPath: string; targetPath: string }
-	| { action: "created" | "reused"; linkPath: string; targetPath: string }
-	| { action: "retargeted"; linkPath: string; targetPath: string; warning: string }
-	| { action: "skipped"; linkPath: string; targetPath: string; reason: "real-file" | "link-failed"; warning: string };
-
-/** Point <childCwd>/<deliverable> at <mainRoot>/<deliverable>, creating the parent dir on the main side. */
-export function ensureDeliverableLink(childCwd: string, mainRoot: string, deliverable: string): LinkResult {
-	assertSafeDeliverable(deliverable);
-	const child = resolve(childCwd);
-	const main = resolve(mainRoot);
-	const targetPath = deliverableTarget(main, deliverable);
-	const linkPath = resolve(child, deliverable);
-	const skipped = (reason: "real-file" | "link-failed", warning: string, at = linkPath): LinkResult =>
-		({ action: "skipped", linkPath: at, targetPath, reason, warning });
-
-	if (child === main) return { action: "none", reason: "same-directory", linkPath, targetPath };
-
-	try {
-		mkdirSync(dirname(targetPath), { recursive: true });
-	} catch (error) {
-		return skipped("link-failed", `unable to create ${dirname(targetPath)}: ${errorText(error)}`);
-	}
-
-	let existing: ReturnType<typeof lstatSync> | undefined;
-	try {
-		existing = lstatSync(linkPath);
-	} catch (error) {
-		if (!existsSync(linkPath)) {
-			// ENOENT 是正常的新建路径；其它错误落到下面的 link-failed。
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-				return skipped("link-failed", `unable to inspect ${linkPath}: ${errorText(error)}`);
-			}
-		} else {
-			return skipped("link-failed", `unable to inspect ${linkPath}: ${errorText(error)}`);
-		}
-	}
-
-	if (existing?.isSymbolicLink()) {
-		let current: string;
-		try {
-			current = resolve(dirname(linkPath), readlinkSync(linkPath));
-		} catch (error) {
-			return skipped("link-failed", `unable to read link ${linkPath}: ${errorText(error)}`);
-		}
-		if (current === targetPath) return { action: "reused", linkPath, targetPath };
-
-		const newPath = `${linkPath}.new`;
-		if (existsSync(newPath) || isSymlink(newPath)) {
-			return {
-				action: "retargeted",
-				linkPath: newPath,
-				targetPath,
-				warning: `${linkPath} points to ${current}; ${newPath} already exists and was left untouched`,
-			};
-		}
-		try {
-			symlinkSync(targetPath, newPath, "file");
-		} catch (error) {
-			return skipped("link-failed", `unable to link ${newPath}: ${errorText(error)}`, newPath);
-		}
-		return {
-			action: "retargeted",
-			linkPath: newPath,
-			targetPath,
-			warning: `${linkPath} points to ${current}; left it untouched and wrote ${newPath} instead`,
-		};
-	}
-
-	if (existing) return skipped("real-file", `${linkPath} is a real file; left it untouched`);
-
-	try {
-		mkdirSync(dirname(linkPath), { recursive: true });
-		symlinkSync(targetPath, linkPath, "file");
-	} catch (error) {
-		return skipped("link-failed", `unable to link ${linkPath}: ${errorText(error)}`);
-	}
-	return { action: "created", linkPath, targetPath };
-}
-
-const isSymlink = (path: string): boolean => {
-	try {
-		return lstatSync(path).isSymbolicLink();
-	} catch {
-		return false;
-	}
-};
-
-/** Absolute path of the real file, for the parent's write grant and for printing. */
-export function deliverableTarget(mainRoot: string, deliverable: string): string {
-	assertSafeDeliverable(deliverable);
-	return resolve(mainRoot, deliverable);
-}

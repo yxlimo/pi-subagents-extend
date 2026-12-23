@@ -7,7 +7,8 @@ import { dispatchToolFaceRefusal, headEntriesHint, warnUnresolvedAgentName, warn
 import { STOP_NOTICE } from "../../probe.ts";
 import { shouldDefaultWorktree, WORKTREE_TOOLS } from "../../worktree-default.ts";
 import { dispatchExtensionBindings, EXTENSION_BINDING_TOOLS, toolListCovers } from "../../subagent-tools.ts";
-import { agentMdDirs, BINDING_NAMESPACE, bindingKey, readExtendBlock, resolveAgentFile, worktreeFromBlock } from "../../role-config.ts";
+import { agentMdDirs, BINDING_NAMESPACE, bindingKey, outputFromBlock, readExtendBlock, resolveAgentFile, worktreeFromBlock } from "../../role-config.ts";
+import { repoHandoffRoot, reportTarget } from "../../handoff.ts";
 import { asObject, matches, type Policy } from "../../policy/index.ts";
 import { expandPath, privatisedDirs, resolveComparable, underRoot } from "../../paths/index.ts";
 import { buildSpec, detectPnpmStore, describeHelper, dropSpecFile, helperPath, observedWriteRoots, SANDBOX_DEVICE_PATHS, scratchDir, wrapInSandbox, writeSpecFile } from "../../sandbox/index.ts";
@@ -82,6 +83,15 @@ export const SAFE_TOOLS = ["structured_output", "contact_supervisor", "intercom"
  *   归零之外是同一个道理，所以这里开第三个名单而不是往 SAFE_TOOLS 里加一员。
  */
 export const RUNTIME_TOOLS = ["todo"];
+
+/**
+ * 任务书读取工具：子会话读自己这次派单的任务书，永远放行——denyTools、
+ * allowTools、停机与探针边界都不拦它（它只读 handoff 根里配置好的那一个
+ * 文件，execute 侧自己校验路径）。同样不豁免拒绝计数归零：任务书是任务
+ * 输入不是进展，所以像 SAFE_TOOLS 一样排除在 index.ts 的归零条件之外，
+ * 但名为独立常量而非塞进 SAFE_TOOLS——它还要在 denyTools 之前判。
+ */
+export const TASK_BRIEF_TOOL = "read_task_brief";
 
 /**
  * 只读类 bash 命令的参数路径可以指向、且无需再解释的系统目录：设备与系统信息，不是工具。
@@ -288,6 +298,93 @@ const toolKindOf = (
 	};
 };
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const proto: unknown = Object.getPrototypeOf(value);
+	return proto === Object.prototype || proto === null;
+};
+
+/**
+ * 给一次派单注入本扩展命名空间的 handoff 块：{ root: repoHandoffRoot(cwd) }。
+ * 形状按 pi-subagents 0.91：options.extensionBindings；只有 legacy 顶层
+ * extensionBindings 且没有 options 时才沿用顶层，否则创建 options。
+ * 既有 namespace 的其它字段（permissions / worktree / brief 等）与其它
+ * 命名空间原样保留；既有 namespace 不是对象时不覆盖，留给上游报错。
+ * 不添加伪 permissions——只有块的命名空间在子会话侧是合法的。
+ */
+function injectDispatchHandoff(input: Record<string, unknown>, cwd: string): void {
+	const root = repoHandoffRoot(cwd);
+	const options = input.options;
+	let bindings: Record<string, unknown>;
+	if (isPlainRecord(options)) {
+		if (options.extensionBindings !== undefined && !isPlainRecord(options.extensionBindings)) return;
+		bindings = (options.extensionBindings ??= {}) as Record<string, unknown>;
+	} else if (options === undefined && isPlainRecord(input.extensionBindings)) {
+		bindings = input.extensionBindings;
+	} else if (options === undefined) {
+		input.options = { extensionBindings: {} };
+		bindings = (input.options as Record<string, unknown>).extensionBindings as Record<string, unknown>;
+	} else {
+		return;
+	}
+	// 载荷已经声明了别的版本命名空间（例如 /2）时不要再塞 /1：两个命名空间并存
+	// 会让子会话按 ambiguous 整份拒绝，扔掉用户原本的版本错误文案。
+	const prefix = `${BINDING_NAMESPACE}/`;
+	if (Object.keys(bindings).some((key) => key.startsWith(prefix) && key !== bindingKey())) return;
+	const existing = bindings[bindingKey()];
+	if (existing !== undefined && !isPlainRecord(existing)) return;
+	const namespace: Record<string, unknown> = existing ?? {};
+	const existingHandoff = namespace.handoff;
+	namespace.handoff =
+		isPlainRecord(existingHandoff) ? { ...existingHandoff, root } : { root };
+	bindings[bindingKey()] = namespace;
+}
+
+/**
+ * 记下这次派单的报告路径，供 tool_result 注解时告诉父代理去哪收报告。
+ * 角色取 input.agent 与 input.tasks[].agent；每个角色按 resolveAgentFile 读
+ * role md 的 output.deliverable，合法才记 reportTarget(cwd, agent, deliverable)，
+ * 并去重。没有具体报告时也记一条空 reports（注解只报 reports 目录）。
+ */
+function recordDispatchReports(
+	w: Wiring,
+	toolCallId: string,
+	input: Record<string, unknown>,
+	cwd: string,
+): void {
+	const root = repoHandoffRoot(cwd);
+	const reports: string[] = [];
+	const seen = new Set<string>();
+	const agents: string[] = [];
+	if (typeof input.agent === "string" && input.agent.trim()) agents.push(input.agent.trim());
+	if (Array.isArray(input.tasks)) {
+		for (const task of input.tasks) {
+			if (isPlainRecord(task) && typeof task.agent === "string" && task.agent.trim()) agents.push(task.agent.trim());
+		}
+	}
+	for (const agent of agents) {
+		const mdFile = resolveAgentFile(agent, cwd, homedir());
+		if (!mdFile) continue;
+		const read = readExtendBlock(mdFile);
+		if (!read.block) continue;
+		const { output } = outputFromBlock(read.block);
+		if (!output?.deliverable) continue;
+		let target: string;
+		try {
+			target = reportTarget(cwd, agent, output.deliverable);
+		} catch {
+			continue;
+		}
+		if (seen.has(target)) continue;
+		seen.add(target);
+		reports.push(target);
+	}
+	w.dispatchReports.set(toolCallId, { reports, root });
+}
+
+/** 只有这两个派单工具注入 handoff 根；内部的 subagent_launch 不注入。 */
+const HANDOFF_INJECT_TOOLS = new Set(["subagent", "subagent_workflow"]);
+
 /**
  * judgeToolCall 的入参对象。原先六个位置参数（pi、w、options、schemaPathArgs、
  * event、ctx）只有 index.ts 的 tool_call 处理器一个调用方，位置序已经到了读不动的
@@ -358,6 +455,14 @@ export const judgeToolCall = async ({
 				if (strategy.fromMd && strategy.mdFile) warnUntrackedWorktreeProfile(cwd, strategy.mdFile, w.uiWarning);
 			}
 		}
+			// handoff 根注入与报告记账同样先于策略激活判定：主会话常常没有
+			// bindings（策略不激活），但派单仍要把报告落点告诉子会话、把路径
+			// 记给 tool_result 注解。只有 subagent / subagent_workflow 注入，
+			// 内部的 subagent_launch 不注入。
+			if (HANDOFF_INJECT_TOOLS.has(event.toolName)) {
+				injectDispatchHandoff(candidate as Record<string, unknown>, cwd);
+				recordDispatchReports(w, event.toolCallId, candidate as Record<string, unknown>, cwd);
+			}
 	}
 	// 只有这个扩展被装进主会话时才看得到派单载荷（默认并非如此）：子会话在 session_start
 	// 就消费掉 bindings，tool_call 里根本没有。别把「这里没告警」当成坏掉来报。
@@ -374,6 +479,8 @@ export const judgeToolCall = async ({
 		}
 	}
 	if (!w.policy.active) return;
+	// 任务书读取永远放行：排在 denyTools、停机与探针边界之前（见 TASK_BRIEF_TOOL）。
+	if (event.toolName === TASK_BRIEF_TOOL) return undefined;
 	// 工具黑名单：命中的工具一律拒绝（纯黑名单模式下不需要也不允许 allowTools 放行它）。
 	if (toolListCovers(w.policy.denyTools, event.toolName)) {
 		return deny(

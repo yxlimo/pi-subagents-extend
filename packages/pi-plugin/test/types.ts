@@ -72,10 +72,27 @@ export interface CommandSpec {
 	handler(args: string, ctx: SessionContext): Promise<void> | void
 }
 
+/** A tool registered through `registerTool`, as the harness captures it. */
+export interface ToolSpec {
+	name: string
+	label?: string
+	description?: string
+	parameters?: unknown
+	execute(
+		toolCallId: string,
+		params: unknown,
+		signal: unknown,
+		onUpdate: unknown,
+		ctx: unknown,
+	): Promise<{ content: Array<{ type: string; text: string }>; isError?: boolean }>
+}
+
 /** The subset of pi's ExtensionAPI the extension touches. */
 export interface FakeExtensionApi {
 	on(event: string, handler: EventHandler): void
 	registerCommand(name: string, spec: CommandSpec): void
+	/** Optional: hosts without registerTool must not break activation. */
+	registerTool?(spec: ToolSpec): void
 	/** Optional: the host's tool registry, which the extension reads for path-argument names. */
 	getAllTools?(): Array<{ name: string; parameters?: unknown }>
 }
@@ -133,5 +150,6 @@ export interface Harness {
 	aborts: string[]
 	ui: string[]
 	commands: Record<string, CommandSpec>
+	tools: Record<string, ToolSpec>
 	restore(): void
 }

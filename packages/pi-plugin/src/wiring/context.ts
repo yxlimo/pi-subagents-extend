@@ -98,6 +98,14 @@ export interface WiringState {
 	 * 自己的 ctx 时覆盖写入，最近一次写入的生效——告警跟着最新的事件上下文走。
 	 */
 	uiWarning?: (message: string) => void;
+	/** 本次派单的 toolCallId → 子代理报告路径（父会话侧记账，tool_result 注解时消费）。 */
+	dispatchReports: Map<string, { reports: string[]; root: string }>;
+	/** 校验通过的 brief 原始路径（由 wireAgentStart 按块检视后填入；工具执行时也可现场检视）。 */
+	brief?: string;
+	/** 校验通过的仓库 handoff 根（同上）；缺席表示还没检视过块。 */
+	childHandoffRoot?: string;
+	/** 块告警只发一次：没认出角色而返回的发射不能逐轮重复告警。 */
+	blockWarningsEmitted: boolean;
 }
 
 /** 状态加上三个改状态的方法：处理器读字段、调方法，不再碰闭包。 */
@@ -146,6 +154,8 @@ export function createWiring(): Wiring {
 		stopped: false,
 		currentCtx: undefined,
 		probe: undefined,
+		dispatchReports: new Map<string, { reports: string[]; root: string }>(),
+		blockWarningsEmitted: false,
 		stop(reason: string) {
 			this.stopped = true;
 			// 详细理由只回给触发停机的那一次；后续调用拿 stopNotice，见 activate 里的 stopNotice 注释。

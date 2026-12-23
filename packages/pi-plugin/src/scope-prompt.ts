@@ -17,7 +17,7 @@ export interface ScopeSummary {
 	write: string[];
 	bash?: { allow: string[]; allowConfigured: boolean; deny: string[]; network: boolean; writablePaths: string[] };
 	budgets: { deny: number; write: number };
-	deliverable?: { short: string; target: string };
+	deliverable?: { target: string };
 }
 
 /** 按传入顺序拼提示；空列表只在模板允许的地方改写成兜底文案。 */
@@ -58,7 +58,7 @@ export function scopeText(summary: ScopeSummary): string {
 
 	lines.push(`- Budgets: ${summary.budgets.deny} refusals in a row stop the session; ${summary.budgets.write} for writes`);
 	if (summary.deliverable) {
-		lines.push(`- Deliverable: write it to \`${summary.deliverable.short}\`; the parent reads it at \`${summary.deliverable.target}\`.`);
+		lines.push(`- Deliverable: write the report to \`${summary.deliverable.target}\`; the parent reads it there.`);
 	}
 
 	return lines.join("\n");

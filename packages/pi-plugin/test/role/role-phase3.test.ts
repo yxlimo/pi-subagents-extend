@@ -3,15 +3,15 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const here = new URL(".", import.meta.url);
 const src = (name: string): string => pathToFileURL(join(here.pathname, "..", "..", "src", name)).href;
 
-const { mainRepoRoot, ensureDeliverableLink, deliverableTarget } =
+const { mainRepoRoot } =
   (await import(src("deliverable.ts"))) as typeof import("../../src/deliverable.ts");
 
 let passed = 0;
@@ -123,127 +123,6 @@ console.log("pi-subagents-extend role phase 3a deliverable module");
   ok("an unusable cwd reports null with the attempted paths");
 }
 
-// 6. No worktree means no link at all.
-{
-  const dir = temp("link-same");
-  try {
-    mkdirSync(dir, { recursive: true });
-    const result = ensureDeliverableLink(dir, dir, "notes/out.md");
-    assert.equal(result.action, "none");
-    if (result.action !== "none") assert.fail("expected none");
-    assert.equal(result.reason, "same-directory");
-    assert.throws(() => statSync(join(dir, "notes", "out.md")), /ENOENT/);
-    ok("same directory: no link is created");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-// 7. A fresh child gets a symlink whose resolution is the main-side file.
-{
-  const dir = temp("link-created");
-  try {
-    const main = join(dir, "main");
-    const child = join(dir, "child");
-    mkdirSync(main, { recursive: true });
-    mkdirSync(child, { recursive: true });
-    const target = deliverableTarget(main, "notes/out.md");
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, "main content\n");
-    const result = ensureDeliverableLink(child, main, "notes/out.md");
-    if (result.action !== "created") assert.fail("expected created");
-    assert.equal(result.targetPath, target);
-    assert.equal(readlinkSync(result.linkPath), target);
-    assert.equal(realpathSync(result.linkPath), target);
-    assert.equal(readFileSync(result.linkPath, "utf8"), "main content\n");
-    ok("fresh child: created link resolves to the main-side file");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-// 8. Calling it again reuses the existing link instead of replacing it.
-{
-  const dir = temp("link-reused");
-  try {
-    const main = join(dir, "main");
-    const child = join(dir, "child");
-    mkdirSync(main, { recursive: true });
-    mkdirSync(child, { recursive: true });
-    const first = ensureDeliverableLink(child, main, "notes/out.md");
-    assert.equal(first.action, "created");
-    assert.ok(statSync(dirname(deliverableTarget(main, "notes/out.md"))).isDirectory(), "main-side parent created");
-    const second = ensureDeliverableLink(child, main, "notes/out.md");
-    assert.equal(second.action, "reused");
-    assert.equal(second.linkPath, first.linkPath);
-    assert.equal(readlinkSync(second.linkPath), deliverableTarget(main, "notes/out.md"));
-    ok("second call: reused");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-// 9. A link to a different target is not overwritten; a .new link is written beside it.
-{
-  const dir = temp("link-retarget");
-  try {
-    const main = join(dir, "main");
-    const child = join(dir, "child");
-    mkdirSync(main, { recursive: true });
-    mkdirSync(child, { recursive: true });
-    const other = join(dir, "other.md");
-    writeFileSync(other, "other\n");
-    const linkPath = join(child, "out.md");
-    symlinkSync(other, linkPath);
-    const result = ensureDeliverableLink(child, main, "out.md");
-    if (result.action !== "retargeted") assert.fail("expected retargeted");
-    assert.equal(result.linkPath, `${linkPath}.new`);
-    assert.equal(result.targetPath, deliverableTarget(main, "out.md"));
-    assert.equal(readlinkSync(result.linkPath), deliverableTarget(main, "out.md"));
-    assert.equal(readlinkSync(linkPath), other, "the original link is untouched");
-    assert.match(result.warning, /left it untouched/);
-    ok("link to another target: retargeted to <name>.new with a warning");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-// 10. A real file at the link path is never overwritten; the caller falls back to the main path.
-{
-  const dir = temp("link-real");
-  try {
-    const main = join(dir, "main");
-    const child = join(dir, "child");
-    mkdirSync(main, { recursive: true });
-    mkdirSync(child, { recursive: true });
-    const linkPath = join(child, "out.md");
-    writeFileSync(linkPath, "do not touch\n");
-    const result = ensureDeliverableLink(child, main, "out.md");
-    if (result.action !== "skipped") assert.fail("expected skipped");
-    assert.equal(result.reason, "real-file");
-    assert.ok(result.warning);
-    assert.equal(readFileSync(linkPath, "utf8"), "do not touch\n");
-    assert.equal(result.targetPath, deliverableTarget(main, "out.md"));
-    ok("real file at the link path: skipped with a warning and left untouched");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-// 11. A deliverable that escapes the child directory is a config error, not a link to create.
-{
-  const dir = temp("link-escape");
-  try {
-    mkdirSync(join(dir, "main"), { recursive: true });
-    mkdirSync(join(dir, "child"), { recursive: true });
-    assert.throws(() => ensureDeliverableLink(join(dir, "child"), join(dir, "main"), "../escape.md"), /relative path/);
-    assert.throws(() => ensureDeliverableLink(join(dir, "child"), join(dir, "main"), "/tmp/absolute.md"), /relative path/);
-    assert.throws(() => deliverableTarget(join(dir, "main"), "../escape.md"), /relative path/);
-    ok("escaping and absolute deliverables are refused");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
 
 // 26. Tier 3 skips a linked worktree listed first and anchors on the main checkout (P2-1).
 {

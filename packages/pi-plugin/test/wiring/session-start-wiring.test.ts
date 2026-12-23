@@ -6,9 +6,10 @@ import { join, dirname } from "node:path"
 import type { PromptOptions } from "../types.ts"
 import { handler, specOf, workdir, repo, childRun } from "../harness.ts"
 import "../support.ts"
+import { reportTarget } from "../../src/handoff.ts"
 
 const rc = (await import(join(repo, "src", "role-config.ts"))) as unknown as typeof import("../../src/role-config.ts")
-const dm = (await import(join(repo, "src", "deliverable.ts"))) as unknown as typeof import("../../src/deliverable.ts")
+
 
 // 249. The nodeModules hint reaches the neither-readable-nor-writable refusal (P1-1).
 {
@@ -58,12 +59,14 @@ const dm = (await import(join(repo, "src", "deliverable.ts"))) as unknown as typ
     beforeStartDelayMs: 50,
   })
   assert.equal(readFileSync(count, "utf8"), "ran\n", "preExec ran exactly once across two emissions")
-  assert.equal(existsSync(join(proj, "report.md")), true, "the deliverable was wired")
+  const report = reportTarget(proj, "phase3-double", "report.md")
+  assert.equal(existsSync(report), true, "the deliverable was wired under the handoff root")
+  assert.equal(existsSync(join(proj, "report.md")), false, "nothing is created in the repo")
   const input = { command: "git status" }
   assert.equal(await run.call("bash", input), undefined, "the bash command still passes")
   const spec = specOf(input.command)
   assert.ok(
-    spec.write.some((dir) => dir === join(proj, "report.md") || dir.endsWith("/report.md")),
+    spec.write.some((dir) => dir === report),
     `the deliverable grant survives the second emission, got: ${spec.write.join(", ")}`,
   )
   run.restore()
@@ -241,7 +244,7 @@ const dm = (await import(join(repo, "src", "deliverable.ts"))) as unknown as typ
     cwd: proj,
     home,
     systemPrompt: '<active_agent name="fg-coder-256"/>\nhello',
-    bindings: JSON.stringify({ "pi-subagents-extend/1": {} }),
+    bindings: JSON.stringify({ "pi-subagents-extend/1": { handoff: {} } }),
     foreground: true,
     systemPromptOptions: options,
   })
@@ -255,7 +258,7 @@ const dm = (await import(join(repo, "src", "deliverable.ts"))) as unknown as typ
   const scopeSection = (options.sections as unknown as Record<string, string> | undefined)?.pi_subagents_extend_scope ?? ""
   assert.ok(
     scopeSection.includes(
-      `Deliverable: write it to \`report.md\`; the parent reads it at \`${dm.deliverableTarget(proj, "report.md")}\`.`,
+      `Deliverable: write the report to \`${reportTarget(proj, "fg-coder-256", "report.md")}\`; the parent reads it there.`,
     ),
     `the md's deliverable must be wired into the Confinement section, got: ${Object.keys(options.sections ?? {}).join(", ")}`,
   )

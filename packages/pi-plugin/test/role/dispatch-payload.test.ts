@@ -147,11 +147,13 @@ const HEAD = (text: string): string => `result head: ${JSON.stringify(text.slice
 }
 
 // 2. flat：缺 permissions 的旧式载荷 → 派单契约当场拒绝，子会话连范围读都不该发生。
+//    父会话的 handoff 注入会让命名空间带上 handoff 块，子会话侧于是按未知键
+//    拒绝并点名可用键名——拒绝的事实不变，文案换成未知键那一条。
 {
 	const { run, subagent } = await runCase("dispatch-payload-flat.yaml", "Go.");
 	assert.ok(
-		subagent.text.includes('missing "permissions" object'),
-		`the flat payload must be refused at dispatch with the missing-permissions complaint. ${HEAD(subagent.text)} stderr: ${run.stderr.slice(-800)}`,
+		subagent.text.includes('unknown namespace key') && subagent.text.includes('"brief"'),
+		`the flat payload must be refused at dispatch naming the unknown key and the accepted keys. ${HEAD(subagent.text)} stderr: ${run.stderr.slice(-800)}`,
 	);
 	assert.equal(
 		subagent.text.includes("IN-SCOPE-OK"),

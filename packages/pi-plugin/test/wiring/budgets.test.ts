@@ -150,7 +150,7 @@ import { handler, specOf, fakeClock, defaultProbe, workdir, repo } from "../harn
   const h = await handler({ bindings: JSON.stringify({ "pi-subagents-extend/1": {} }) })
   const first = await h.call("read", { path: "src/a.ts" })
   assert.equal(first?.block, true, "a broken binding refuses everything")
-  assert.match(first.reason, /scope is missing/i, "and the reason names what is wrong with the binding")
+  assert.match(first.reason, /missing "permissions"/, "and the reason names what is wrong with the binding")
   assert.equal(first.terminate, undefined, "the first refusal does not stop the run")
 
   let last: Outcome = first
