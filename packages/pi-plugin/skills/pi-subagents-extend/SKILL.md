@@ -143,8 +143,6 @@ and only an explicit `bash.network: false` turns it off.
 
 ## Step 2c: name the one file the child must produce
 
-## Step 2c: name the one file the child must produce
-
 A child dispatched with `worktree: true` works in a throwaway checkout. Anything it writes there is gone
 when the run ends, and a child has no way to put a file anywhere else — the write scope binds relative
 paths to the task tree. `extend.output.deliverable` is the way out: name one file, relative, and this
@@ -204,12 +202,14 @@ always allowed in the child — it is judged before `denyTools`, `allowTools`, a
 boundary, so it never needs an `allowTools` entry — and reading it does not reset the denial counters:
 the brief is task input, not progress.
 
-The parent does not write the `handoff` block by hand. On a `subagent` or `subagent_workflow` dispatch
+The parent normally leaves the `handoff` block alone: on a `subagent` or `subagent_workflow` dispatch
 (not the internal `subagent_launch`) this extension injects `handoff: { root }` naming this repo's
-handoff directory, and after the run it annotates the dispatch result with
+handoff directory (a valid explicit `handoff.root` in the dispatch is kept; an invalid one falls back),
+and after the run it annotates the dispatch result with
 `[handoff] child report: <abs path>` — one line per role deliverable, deduplicated — or, when the call
 named no specific role, `[handoff] child reports directory: <repoHandoffRoot>/reports`. That is where
 the parent collects the report after the child's worktree is gone.
+
 ## Step 3: the permission block, field by field
 
 Everything lives under `extend.permissions`, except `worktree` which is a sibling of `permissions` inside `extend`.
