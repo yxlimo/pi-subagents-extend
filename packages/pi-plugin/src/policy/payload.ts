@@ -173,7 +173,8 @@ export function extractCallConfig(raw: string | undefined): CallConfigResult {
 		// 不能靠伪造一份 permissions 才不被整份拒绝。先校验未知键，再看有没有
 		// 块/忽略键——有则只交回 blocks（没有 config，上层保持策略不激活）；
 		// 没有则维持原来的 missing "permissions" 错误，拼错的键不会被当成配置。
-		const knownNonPerms = [...NAMESPACE_BLOCK_KEYS, ...PAYLOAD_IGNORED_KEYS];
+		// 只有块键（worktree/brief/handoff）才算数；setup/output 是忽略键，单独出现不顶替 permissions。
+		const knownNonPerms = [...NAMESPACE_BLOCK_KEYS];
 		if (knownNonPerms.some((name) => Object.hasOwn(namespace, name))) {
 			const unknownNamespace = Object.keys(namespace).filter(
 				(name) => !(NAMESPACE_KEYS as readonly string[]).includes(name),

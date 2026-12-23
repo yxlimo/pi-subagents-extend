@@ -6,13 +6,15 @@
 //   node test/unit/handoff.unit.test.ts
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { extractCallConfig } from "../../src/policy/index.ts";
 import { scopeText } from "../../src/scope-prompt.ts";
 import { wireDeliverable } from "../../src/wiring/agent-start.ts";
+import { outputFromBlock } from "../../src/role-config.ts";
 
 const handoff = await import("../../src/handoff.ts");
 const { agentDir, handoffRoot, repoRoot, sanitize, repoKey, repoHandoffRoot, reportTarget, resolveBriefPath, inspectHandoffBlocks } = handoff;
@@ -44,6 +46,11 @@ function git(args: string[], cwd: string): void {
 	assert.equal(agentDir(), join(homedir(), ".pi", "agent"));
 	process.env.PI_CODING_AGENT_DIR = "   ";
 	assert.equal(agentDir(), join(homedir(), ".pi", "agent"));
+	// 相对 PI_CODING_AGENT_DIR 必须立刻 resolve 成绝对路径：之后进程 cwd 怎么变，根都不跟着变。
+	process.env.PI_CODING_AGENT_DIR = "relative-agent-dir";
+	assert.ok(isAbsolute(agentDir()), agentDir());
+	assert.equal(agentDir(), resolve("relative-agent-dir"));
+	assert.ok(isAbsolute(handoffRoot()), handoffRoot());
 	process.env.PI_CODING_AGENT_DIR = agentHome;
 	ok("agentDir honours PI_CODING_AGENT_DIR and falls back to ~/.pi/agent");
 }
@@ -64,6 +71,18 @@ function git(args: string[], cwd: string): void {
 	assert.equal(repoHandoffRoot(linked), repoHandoffRoot(main));
 	assert.ok(repoHandoffRoot(linked).startsWith(`${handoffRoot()}${"/"}`));
 	ok("repoKey is identical for a linked worktree and the main checkout");
+	// 软链别名与真实路径是同一个仓库；非 git 目录走 cwd 锚点时别名也必须 canonical（钉住 repoRoot 的 canonical）。
+	const alias = join(scratch, "main-alias");
+	symlinkSync(main, alias);
+	assert.equal(repoRoot(alias), repoRoot(main));
+	assert.equal(repoKey(alias), repoKey(main));
+	assert.equal(repoHandoffRoot(alias), repoHandoffRoot(main));
+	const plain = join(scratch, "plain-real");
+	const plainAlias = join(scratch, "plain-alias");
+	mkdirSync(plain, { recursive: true });
+	symlinkSync(plain, plainAlias);
+	assert.equal(repoRoot(plainAlias), repoRoot(plain), "a symlinked non-git dir canonicalizes to the real dir");
+	assert.equal(repoKey(plainAlias), repoKey(plain));
 }
 
 // 3. sanitize + reportTarget: under the handoff root, agent segment sanitized,
@@ -141,6 +160,19 @@ function git(args: string[], cwd: string): void {
 	const blockPlusUnknown = extractCallConfig(JSON.stringify({ [NS]: { handoff: { root: "/x" }, bogus: true } }));
 	assert.match(blockPlusUnknown.error ?? "", /unknown namespace key/);
 
+	// 只有 setup/output 这类忽略键不是块：不变成 blocks-only 接受，仍报 missing permissions。
+	const onlySetup = extractCallConfig(JSON.stringify({ [NS]: { setup: { preExec: "true" } } }));
+	assert.match(onlySetup.error ?? "", /missing "permissions" object/);
+	const onlyOutput = extractCallConfig(JSON.stringify({ [NS]: { output: { deliverable: "r.md" } } }));
+	assert.match(onlyOutput.error ?? "", /missing "permissions" object/);
+	// 真块键在场时忽略键照常随行：worktree 接受、setup 进 ignored。
+	const blockPlusIgnored = extractCallConfig(
+		JSON.stringify({ [NS]: { worktree: { enabled: true }, setup: { preExec: "true" } } }),
+	);
+	assert.equal(blockPlusIgnored.error, undefined);
+	assert.equal(blockPlusIgnored.config, undefined);
+	assert.deepEqual(blockPlusIgnored.blocks?.worktree, { enabled: true });
+	assert.deepEqual(blockPlusIgnored.ignored, ["setup"]);
 	const withPerms = extractCallConfig(
 		JSON.stringify({ [NS]: { permissions: { scope: ["src/**"] }, brief: "b.md", handoff: { root: "/x" } } }),
 	);
@@ -167,6 +199,10 @@ function git(args: string[], cwd: string): void {
 	assert.equal(good.brief, "briefs/task.md");
 	assert.equal(good.handoffRoot, goodRoot);
 	assert.deepEqual(good.warnings, []);
+	// root 两端空白先 trim 再 resolve，与判空口径一致。
+	const spaced = inspectHandoffBlocks({ handoff: { root: `  ${goodRoot}  ` } }, scratch);
+	assert.equal(spaced.handoffRoot, goodRoot);
+	assert.deepEqual(spaced.warnings, []);
 	ok("inspectHandoffBlocks warns and falls back for bad brief/handoff blocks, accepts good ones");
 }
 
@@ -234,6 +270,100 @@ function git(args: string[], cwd: string): void {
 		text,
 	);
 	ok("scopeText prints only the absolute deliverable path");
+}
+
+// 10. NUL in deliverable: outputFromBlock reports a problem, wireDeliverable
+//     warns and grants nothing instead of throwing from reportTarget.
+{
+	const nul = outputFromBlock({ output: { deliverable: "a\0b.md" } });
+	assert.equal(nul.output?.deliverable, undefined);
+	assert.ok(nul.problems.some((p) => p.includes("output.deliverable")), nul.problems.join("\n"));
+
+	const proj = join(scratch, "proj-nul");
+	mkdirSync(proj, { recursive: true });
+	const policy = { absoluteWrite: [] as string[] };
+	const warnings: string[] = [];
+	let result: ReturnType<typeof wireDeliverable> | undefined;
+	assert.doesNotThrow(() => {
+		result = wireDeliverable(proj, { output: { deliverable: "a\0b.md" } }, policy, (m) => warnings.push(m), { role: "coder" });
+	});
+	assert.equal(result?.deliverable, undefined);
+	assert.equal(result?.target, undefined, "an unsafe deliverable is not announced as a target");
+	assert.deepEqual(policy.absoluteWrite, []);
+	assert.ok(warnings.some((m) => m.includes("output.deliverable")), warnings.join("\n"));
+	ok("a NUL deliverable warns and grants nothing instead of throwing");
+}
+
+// 11. Concurrent creation race: several processes call wireDeliverable at
+//     once on one fresh target; the EEXIST loser re-checks the file and is
+//     granted it instead of failing. Children line up on a go-file so their
+//     lstat/open windows actually overlap; a deep path widens the window.
+{
+	const srcPath = fileURLToPath(new URL("../../src/wiring/agent-start.ts", import.meta.url));
+	const childScript = join(scratch, "race-child.mjs");
+	writeFileSync(
+		childScript,
+		[
+			"import { existsSync, writeFileSync } from 'node:fs';",
+			"const { wireDeliverable } = await import(process.argv[2]);",
+			"const [readyDir, idx, goFile, cwd, root, deliverable] = process.argv.slice(3);",
+			"writeFileSync(`${readyDir}/ready-${idx}`, 'ready');",
+			"const sab = new Int32Array(new SharedArrayBuffer(4));",
+			"while (!existsSync(goFile)) Atomics.wait(sab, 0, 0, 1);",
+			"const policy = { absoluteWrite: [] };",
+			"const warnings = [];",
+			"const result = wireDeliverable(cwd, { output: { deliverable } }, policy, (m) => warnings.push(m), { role: 'coder', handoffRoot: root });",
+			"writeFileSync(`${readyDir}/result-${idx}.json`, JSON.stringify({ deliverable: result.deliverable, target: result.target, absoluteWrite: policy.absoluteWrite, warnings }));",
+			"",
+		].join("\n"),
+	);
+	const proj = join(scratch, "race-proj");
+	mkdirSync(proj, { recursive: true });
+	const workers = 6;
+	for (let round = 0; round < 2; round += 1) {
+		const readyDir = join(scratch, `race-ready-${round}`);
+		mkdirSync(readyDir, { recursive: true });
+		const goFile = join(readyDir, "go");
+		const root = join(scratch, `race-root-${round}`);
+		const deliverable = `deep/a/b/c/d/e/f/race-${round}.md`;
+		const expected = join(root, "reports", "coder", ...deliverable.split("/"));
+		const running = Array.from({ length: workers }, (_, idx) =>
+			new Promise<{ code: number | null; stderr: string }>((resolvePromise) => {
+				const child = spawn(process.execPath, [childScript, srcPath, readyDir, String(idx), goFile, proj, root, deliverable], {
+					stdio: ["ignore", "pipe", "pipe"],
+				});
+				let stderr = "";
+				child.stderr.on("data", (chunk: Buffer) => {
+					stderr += chunk.toString();
+				});
+				const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
+				child.on("close", (code) => {
+					clearTimeout(timer);
+					resolvePromise({ code, stderr });
+				});
+			}),
+		);
+		const deadline = Date.now() + 60_000;
+		while (Array.from({ length: workers }, (_, idx) => existsSync(join(readyDir, `ready-${idx}`))).some((ready) => !ready)) {
+			if (Date.now() > deadline) throw new Error("race children never became ready");
+			await new Promise((r) => setTimeout(r, 10));
+		}
+		writeFileSync(goFile, "go");
+		const outcomes = await Promise.all(running);
+		for (const [idx, outcome] of outcomes.entries()) {
+			assert.equal(outcome.code, 0, `race child ${idx} exited ${outcome.code}: ${outcome.stderr}`);
+			const result = JSON.parse(readFileSync(join(readyDir, `result-${idx}.json`), "utf8")) as {
+				deliverable?: string;
+				absoluteWrite: string[];
+				warnings: string[];
+			};
+			assert.equal(result.deliverable, expected, `race child ${idx} (round ${round}) must be granted the created file`);
+			assert.deepEqual(result.absoluteWrite, [expected]);
+			assert.deepEqual(result.warnings, [], `race child ${idx} warns: ${result.warnings.join("\n")}`);
+		}
+		assert.ok(lstatSync(expected).isFile(), "the raced report file exists as a regular file");
+	}
+	ok("concurrent wireDeliverable racers all get the grant (EEXIST loser re-checks instead of failing)");
 }
 
 if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;

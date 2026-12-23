@@ -63,8 +63,23 @@ function deliverableGrant(target: string, root: string, warn: (message: string) 
 			mkdirSync(dirname(target), { recursive: true });
 			closeSync(openSync(target, "wx"));
 		} catch (error) {
-			warn(`pi-subagents-extend: unable to create deliverable file ${target}: ${error instanceof Error ? error.message : String(error)}; granting nothing`);
-			return undefined;
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+				warn(`pi-subagents-extend: unable to create deliverable file ${target}: ${error instanceof Error ? error.message : String(error)}; granting nothing`);
+				return undefined;
+			}
+			// 并发落位输给了另一方：重查一次，普通文件照常往下授权（根界检查在下方），软链/目录照旧拒绝。
+			let raced: ReturnType<typeof lstatSync>;
+			try {
+				raced = lstatSync(target);
+			} catch (recheckError) {
+				warn(`pi-subagents-extend: unable to create deliverable file ${target}: ${recheckError instanceof Error ? recheckError.message : String(recheckError)}; granting nothing`);
+				return undefined;
+			}
+			if (raced.isSymbolicLink() || !raced.isFile()) {
+				const kind = raced.isSymbolicLink() ? "a symbolic link" : "a directory or special file";
+				warn(`pi-subagents-extend: deliverable ${target} is not a regular file (${kind}); granting nothing (a directory would open its whole subtree, a link could point outside the handoff root)`);
+				return undefined;
+			}
 		}
 	}
 
@@ -95,7 +110,13 @@ export function wireDeliverable(
 	for (const problem of problems) warn(`pi-subagents-extend: ${problem}`);
 	if (!output?.deliverable) return {};
 	const root = options?.handoffRoot ?? repoHandoffRoot(cwd);
-	const target = reportTarget(cwd, options?.role ?? "agent", output.deliverable, root);
+	let target: string;
+	try {
+		target = reportTarget(cwd, options?.role ?? "agent", output.deliverable, root);
+	} catch (error) {
+		warn(`pi-subagents-extend: ${error instanceof Error ? error.message : String(error)}; granting nothing`);
+		return {};
+	}
 	const grant = deliverableGrant(target, root, warn);
 	// 授权没成功就不宣告交付物：摘要里那条 Deliverable 是「写这里」，说一个写不进去的
 	// 路径等于给子代理一条注定被拒的指令。
@@ -296,7 +317,6 @@ export async function wireAgentStart(w: Wiring, event: BeforeAgentStartEvent, ct
 		// 块检视（brief / handoff）：坏值只告警并回退，不让整份派单作废；
 		// 告警只发一次，没认出角色提前返回的发射下次进来也不重复。
 		const blockInfo = inspectHandoffBlocks(w.call.blocks, cwd);
-		w.brief = blockInfo.brief;
 		w.childHandoffRoot = blockInfo.handoffRoot;
 		if (!w.blockWarningsEmitted) {
 			for (const warning of blockInfo.warnings) w.uiWarning?.(warning);
@@ -364,7 +384,7 @@ export async function wireAgentStart(w: Wiring, event: BeforeAgentStartEvent, ct
 		await wirePreExec(cwd, read.block, (message) => w.uiWarning?.(message));
 
 		// 子会话只收一个 confinement section：旧交付物段落改由这里统一写出。
-		if (w.policy.active || w.roleSource) {
+		if (w.policy.active || w.roleSource || delivered.deliverable) {
 			const eventOptions = event as { systemPromptOptions?: { sections?: Record<string, string> } };
 			const options = eventOptions.systemPromptOptions ?? (eventOptions.systemPromptOptions = {});
 			const bash = w.policy.bash;

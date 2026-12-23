@@ -100,8 +100,6 @@ export interface WiringState {
 	uiWarning?: (message: string) => void;
 	/** 本次派单的 toolCallId → 子代理报告路径（父会话侧记账，tool_result 注解时消费）。 */
 	dispatchReports: Map<string, { reports: string[]; root: string }>;
-	/** 校验通过的 brief 原始路径（由 wireAgentStart 按块检视后填入；工具执行时也可现场检视）。 */
-	brief?: string;
 	/** 校验通过的仓库 handoff 根（同上）；缺席表示还没检视过块。 */
 	childHandoffRoot?: string;
 	/** 块告警只发一次：没认出角色而返回的发射不能逐轮重复告警。 */

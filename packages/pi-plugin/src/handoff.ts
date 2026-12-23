@@ -21,7 +21,8 @@ import { canonical } from "./paths/index.ts";
 
 /** pi 的 agent 目录：PI_CODING_AGENT_DIR 优先，缺省 ~/.pi/agent。 */
 export function agentDir(): string {
-	return process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+	// 相对值立刻 resolve 成绝对：调用方之后换 cwd 也不会让根漂移。
+	return resolve(process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent"));
 }
 
 /** 全部 handoff 的根：<agentDir>/pi-subagents-extend/handoffs。 */
@@ -32,7 +33,8 @@ export function handoffRoot(): string {
 /** 仓库根：能锚到主检出就用主检出，否则退回 cwd 本身。 */
 export function repoRoot(cwd: string): string {
 	const anchor = mainRepoRoot(cwd);
-	return anchor.root === null ? resolve(cwd) : resolve(anchor.root);
+	// 主检出根先 canonical 再 resolve：软链别名与真实路径落在同一个仓库键下。
+	return anchor.root === null ? resolve(cwd) : resolve(canonical(anchor.root));
 }
 
 /** 路径片段清洗：非 [A-Za-z0-9._-] 折成下划线，两端点去掉，全点名退回 "x"。 */
@@ -152,7 +154,8 @@ export function inspectHandoffBlocks(
 			if (typeof record.root !== "string" || !record.root.trim()) {
 				warnings.push("pi-subagents-extend: handoff.root must be a non-empty string path; ignoring it and using the default handoff root");
 			} else {
-				const resolved = resolve(isAbsolute(record.root) ? record.root : join(handoffRoot(), record.root));
+				const rootValue = record.root.trim();
+				const resolved = resolve(isAbsolute(rootValue) ? rootValue : join(handoffRoot(), rootValue));
 				if (!insideRoot(canonical(handoffRoot()), canonical(resolved))) {
 					warnings.push(`pi-subagents-extend: handoff.root ${resolved} is outside the handoff root; ignoring it and using the default handoff root`);
 				} else {

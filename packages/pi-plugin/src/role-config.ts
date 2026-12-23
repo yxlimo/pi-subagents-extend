@@ -11,7 +11,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
 
-import { mainRepoRoot } from "./deliverable.ts";
+import { isSafeDeliverable, mainRepoRoot } from "./deliverable.ts";
 export const BINDING_NAMESPACE = "pi-subagents-extend";
 export const BINDING_VERSION = 1;
 
@@ -424,12 +424,7 @@ export function outputFromBlock(block: Record<string, unknown>): { output?: Role
 	if (raw.deliverable !== undefined) {
 		if (typeof raw.deliverable !== "string") {
 			problems.push("output.deliverable must be a string");
-		} else if (
-			raw.deliverable.length === 0 ||
-			raw.deliverable.startsWith("/") ||
-			/^[a-zA-Z]:[\\/]/.test(raw.deliverable) ||
-			raw.deliverable.split(/[\\/]/).includes("..")
-		) {
+		} else if (!isSafeDeliverable(raw.deliverable)) {
 			problems.push("output.deliverable must be a relative path inside the worktree");
 		} else {
 			output.deliverable = raw.deliverable;

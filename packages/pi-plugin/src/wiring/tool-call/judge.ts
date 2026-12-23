@@ -8,7 +8,7 @@ import { STOP_NOTICE } from "../../probe.ts";
 import { shouldDefaultWorktree, WORKTREE_TOOLS } from "../../worktree-default.ts";
 import { dispatchExtensionBindings, EXTENSION_BINDING_TOOLS, toolListCovers } from "../../subagent-tools.ts";
 import { agentMdDirs, BINDING_NAMESPACE, bindingKey, outputFromBlock, readExtendBlock, resolveAgentFile, worktreeFromBlock } from "../../role-config.ts";
-import { repoHandoffRoot, reportTarget } from "../../handoff.ts";
+import { inspectHandoffBlocks, reportTarget } from "../../handoff.ts";
 import { asObject, matches, type Policy } from "../../policy/index.ts";
 import { expandPath, privatisedDirs, resolveComparable, underRoot } from "../../paths/index.ts";
 import { buildSpec, detectPnpmStore, describeHelper, dropSpecFile, helperPath, observedWriteRoots, SANDBOX_DEVICE_PATHS, scratchDir, wrapInSandbox, writeSpecFile } from "../../sandbox/index.ts";
@@ -305,7 +305,8 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
 };
 
 /**
- * 给一次派单注入本扩展命名空间的 handoff 块：{ root: repoHandoffRoot(cwd) }。
+ * 给一次派单注入本扩展命名空间的 handoff 块。父代理已显式给了合法的
+ * handoff.root 时保留它（只补缺失/修正非法值），其余字段原样。
  * 形状按 pi-subagents 0.91：options.extensionBindings；只有 legacy 顶层
  * extensionBindings 且没有 options 时才沿用顶层，否则创建 options。
  * 既有 namespace 的其它字段（permissions / worktree / brief 等）与其它
@@ -313,7 +314,6 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
  * 不添加伪 permissions——只有块的命名空间在子会话侧是合法的。
  */
 function injectDispatchHandoff(input: Record<string, unknown>, cwd: string): void {
-	const root = repoHandoffRoot(cwd);
 	const options = input.options;
 	let bindings: Record<string, unknown>;
 	if (isPlainRecord(options)) {
@@ -335,6 +335,8 @@ function injectDispatchHandoff(input: Record<string, unknown>, cwd: string): voi
 	if (existing !== undefined && !isPlainRecord(existing)) return;
 	const namespace: Record<string, unknown> = existing ?? {};
 	const existingHandoff = namespace.handoff;
+	// 有效根由块检视得出：合法的显式 root 原样留用，缺失/非法回退默认仓库根。
+	const root = inspectHandoffBlocks(namespace, cwd).handoffRoot;
 	namespace.handoff =
 		isPlainRecord(existingHandoff) ? { ...existingHandoff, root } : { root };
 	bindings[bindingKey()] = namespace;
@@ -352,7 +354,9 @@ function recordDispatchReports(
 	input: Record<string, unknown>,
 	cwd: string,
 ): void {
-	const root = repoHandoffRoot(cwd);
+	// 报告根与注入同一口径：先看本次派单自带的本扩展 namespace，合法显式 root 优先。
+	const own = asObject(dispatchExtensionBindings(input))?.[bindingKey()];
+	const root = inspectHandoffBlocks(asObject(own) ?? {}, cwd).handoffRoot;
 	const reports: string[] = [];
 	const seen = new Set<string>();
 	const agents: string[] = [];
@@ -371,7 +375,7 @@ function recordDispatchReports(
 		if (!output?.deliverable) continue;
 		let target: string;
 		try {
-			target = reportTarget(cwd, agent, output.deliverable);
+			target = reportTarget(cwd, agent, output.deliverable, root);
 		} catch {
 			continue;
 		}
@@ -459,7 +463,7 @@ export const judgeToolCall = async ({
 			// bindings（策略不激活），但派单仍要把报告落点告诉子会话、把路径
 			// 记给 tool_result 注解。只有 subagent / subagent_workflow 注入，
 			// 内部的 subagent_launch 不注入。
-			if (HANDOFF_INJECT_TOOLS.has(event.toolName)) {
+			if (HANDOFF_INJECT_TOOLS.has(event.toolName) && candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
 				injectDispatchHandoff(candidate as Record<string, unknown>, cwd);
 				recordDispatchReports(w, event.toolCallId, candidate as Record<string, unknown>, cwd);
 			}

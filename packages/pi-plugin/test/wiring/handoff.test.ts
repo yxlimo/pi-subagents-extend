@@ -214,12 +214,21 @@ async function executeBrief(h: Awaited<ReturnType<typeof handler>>): Promise<{ t
 		const again = await h.result("subagent", [{ type: "text", text: "done again" }], false, "disp-single");
 		assert.equal(again, undefined, "the dispatch entry is consumed after annotating once");
 
-		const workflow: Record<string, unknown> = { tasks: [{ agent: "report-a" }, { agent: "report-b" }, { agent: "report-a" }] };
-		await h.call("subagent_workflow", workflow, "disp-multi");
-		const multi = await h.result("subagent_workflow", [{ type: "text", text: "done" }], false, "disp-multi");
+		// subagent 的真实形状是逐角色 tasks[{agent,task}]，不是 workflow 的 script/file 形状。
+		const multiInput: Record<string, unknown> = {
+			tasks: [
+				{ agent: "report-a", task: "x" },
+				{ agent: "report-b", task: "y" },
+				{ agent: "report-a", task: "z" },
+			],
+		};
+		await h.call("subagent", multiInput, "disp-multi");
+		const multi = await h.result("subagent", [{ type: "text", text: "done" }], false, "disp-multi");
 		const multiText = (multi?.content ?? []).map((c) => c.text).join("\n");
 		assert.ok(multiText.includes(reportTarget(proj, "report-a", "report-a.md")), multiText);
 		assert.ok(multiText.includes(reportTarget(proj, "report-b", "notes/report-b.md")), multiText);
+		assert.equal(multiText.split(reportTarget(proj, "report-a", "report-a.md")).length - 1, 1, "duplicate tasks for one role annotate once");
+		assert.equal(multiText.split(reportTarget(proj, "report-b", "notes/report-b.md")).length - 1, 1);
 		ok("tool_result annotates deduplicated per-role report paths once, then cleans up");
 	} finally {
 		h.restore();
@@ -230,7 +239,8 @@ async function executeBrief(h: Awaited<ReturnType<typeof handler>>): Promise<{ t
 {
 	const h = await handler({ cwd: workdir });
 	try {
-		const workflow: Record<string, unknown> = { tasks: [{ prompt: "no agent named" }] };
+		// subagent_workflow 的真实形状是 script/file/name/args/options，没有顶层 tasks。
+		const workflow: Record<string, unknown> = { name: "wf", script: "return { ok: true }" };
 		await h.call("subagent_workflow", workflow, "disp-dir");
 		const annotated = await h.result("subagent_workflow", [{ type: "text", text: "done" }], false, "disp-dir");
 		const text = (annotated?.content ?? []).map((c) => c.text).join("\n");
@@ -299,6 +309,126 @@ async function executeBrief(h: Awaited<ReturnType<typeof handler>>): Promise<{ t
 		assert.equal(outside?.block, true, "the role md scope still confines this blocks-only child");
 		assert.equal(readFileSync(join(proj, ".pi", "agents", "handoff-blocks.md"), "utf8").includes("src/**"), true);
 		ok("a blocks-only child is wired and bad block values warn without refusing");
+	} finally {
+		run.restore();
+	}
+}
+
+// 11. An explicit legal handoff.root survives parent injection (other
+//     handoff fields preserved), and report accounting uses it; an illegal
+//     root falls back to the default repo root.
+{
+	const proj = join(workdir, "handoff-custom-root-proj");
+	mkdirSync(join(proj, "src"), { recursive: true });
+	writeAgentMd({ cwd: proj, role: "report-a", extend: { output: { deliverable: "report-a.md" } } });
+	const customRoot = join(handoffRoot(), "repos", "custom-root-case");
+	const h = await handler({ cwd: proj });
+	try {
+		const input: Record<string, unknown> = {
+			agent: "report-a",
+			task: "x",
+			options: {
+				extensionBindings: {
+					[NS]: { permissions: { scope: ["src/**"] }, handoff: { root: customRoot, note: "keep-me" } },
+				},
+			},
+		};
+		await h.call("subagent", input, "disp-custom-root");
+		const ns = ((input.options as { extensionBindings: Record<string, Record<string, unknown>> }).extensionBindings[NS] ??
+			{}) as Record<string, unknown>;
+		const injected = ns.handoff as { root?: unknown; note?: unknown };
+		assert.equal(injected.root, customRoot, "a legal explicit handoff.root is not overwritten by injection");
+		assert.equal(injected.note, "keep-me", "other handoff fields are preserved");
+		const annotated = await h.result("subagent", [{ type: "text", text: "done" }], false, "disp-custom-root");
+		const text = (annotated?.content ?? []).map((c) => c.text).join("\n");
+		assert.ok(text.includes(`[handoff] child report: ${reportTarget(proj, "report-a", "report-a.md", customRoot)}`), text);
+		assert.ok(!text.includes(reportTarget(proj, "report-a", "report-a.md")), "the default-root report path is not annotated");
+
+		const illegal: Record<string, unknown> = {
+			agent: "report-a",
+			task: "x",
+			options: {
+				extensionBindings: {
+					[NS]: { handoff: { root: join(proj, "elsewhere") } },
+				},
+			},
+		};
+		await h.call("subagent", illegal, "disp-illegal-root");
+		const illegalNs = ((illegal.options as { extensionBindings: Record<string, Record<string, unknown>> })
+			.extensionBindings[NS] ?? {}) as Record<string, unknown>;
+		assert.equal((illegalNs.handoff as { root?: unknown }).root, repoHandoffRoot(proj), "an out-of-root handoff.root falls back to the default");
+		ok("a legal custom handoff.root survives injection and drives report accounting; an illegal one falls back");
+	} finally {
+		h.restore();
+	}
+}
+
+// 12. A refused dispatch must not leak its dispatchReports entry: a later
+//     tool_result carrying the same id gets no [handoff] annotation.
+{
+	const h = await handler({
+		cwd: workdir,
+		bindings: JSON.stringify({
+			[NS]: { permissions: { scope: ["src/**"], denyTools: ["subagent"] } },
+		}),
+		rawBindings: true,
+	});
+	try {
+		const verdict = await h.call("subagent", { agent: "report-a", task: "x" }, "disp-denied");
+		assert.equal(verdict?.block, true, "denyTools refuses the dispatch");
+		const late = await h.result("subagent", [{ type: "text", text: "done" }], false, "disp-denied");
+		assert.equal(late, undefined, "a refused dispatch leaves no [handoff] annotation behind");
+		const again = await h.result("subagent", [{ type: "text", text: "done again" }], false, "disp-denied");
+		assert.equal(again, undefined);
+		ok("a refused dispatch leaks no dispatchReports entry to a later tool_result");
+	} finally {
+		h.restore();
+	}
+}
+
+// 13. A non-object dispatch input skips handoff injection/accounting
+//     instead of throwing on the primitive.
+{
+	const h = await handler({ cwd: workdir });
+	try {
+		assert.equal(await h.call("subagent", "not-an-object" as unknown as Record<string, unknown>, "disp-string"), undefined);
+		const arrayInput = ["not", "an", "object"] as unknown as Record<string, unknown>;
+		assert.equal(await h.call("subagent_workflow", arrayInput, "disp-array"), undefined);
+		assert.equal((arrayInput as { options?: unknown }).options, undefined, "an array input gets no injection");
+		ok("non-object dispatch inputs skip handoff injection without throwing");
+	} finally {
+		h.restore();
+	}
+}
+
+// 14. A role with only output.deliverable (no permissions) still gets the
+//     confinement section with its Deliverable line on a blocks-only dispatch.
+{
+	const proj = join(workdir, "handoff-output-only-proj");
+	const home = join(workdir, "handoff-output-only-home");
+	mkdirSync(join(proj, "src"), { recursive: true });
+	writeAgentMd({
+		cwd: proj,
+		role: "handoff-output-only",
+		extend: { output: { deliverable: "report.md" } },
+	});
+	const options: PromptOptions = {};
+	const run = await childRun({
+		cwd: proj,
+		home,
+		systemPrompt: '<active_agent name="handoff-output-only"/>\nhello',
+		bindings: JSON.stringify({ [NS]: { handoff: { root: repoHandoffRoot(proj) } } }),
+		rawBindings: true,
+		systemPromptOptions: options,
+	});
+	try {
+		const target = reportTarget(proj, "handoff-output-only", "report.md");
+		const section = ((options.sections ?? {}) as unknown as Record<string, string>).pi_subagents_extend_scope ?? "";
+		assert.ok(
+			section.includes(`- Deliverable: write the report to \`${target}\`; the parent reads it there.`),
+			section || "(no confinement section)",
+		);
+		ok("an output-only role gets the Deliverable line in its confinement section");
 	} finally {
 		run.restore();
 	}

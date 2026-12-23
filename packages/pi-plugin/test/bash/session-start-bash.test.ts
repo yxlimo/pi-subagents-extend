@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join, dirname } from "node:path"
 import { specOf, workdir, bashApi, childRun } from "../harness.ts"
 import "../support.ts"
+import { reportTarget } from "../../src/handoff.ts"
 
 
 
@@ -146,8 +147,9 @@ import "../support.ts"
     bindings,
     order: "hostile",
   })
-  const target = join(proj, "report.md")
-  assert.equal(existsSync(target), true, "the deliverable file was created")
+  const target = reportTarget(proj, "phase3-order", "report.md")
+  assert.equal(existsSync(target), true, "the deliverable file was created under the handoff root")
+  assert.equal(existsSync(join(proj, "report.md")), false, "nothing is created in the repo")
   const input = { command: "git status" }
   assert.equal(await run.call("bash", input), undefined, "the bash command passes")
   const spec = specOf(input.command)
