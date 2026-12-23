@@ -7,7 +7,7 @@ description: Use when a delegated pi-subagents subagent must stay inside a file 
 
 Two ways to use it:
 
-- **One dispatch at a time.** Pass `extensionBindings` with a `scope`. Good for a single job, fails as a habit: it cannot ride along inside a `tasks` fan-out, and a dispatch that forgets it is unconstrained.
+- **One dispatch at a time.** Pass `options.extensionBindings` with a `scope`. Good for a single job, fails as a habit: it cannot ride along inside a `tasks` fan-out, and a dispatch that forgets it is unconstrained.
 - **A role per code area.** Write the policy once in the role's own agent definition. Every dispatch to that role inherits it and passes only `agent`, `model`, `task`.
 
 Everything below is the second way, because the first is one JSON block and the second is where people get stuck. The dispatch block itself is at [the end](#parent-side-dispatch-template).
@@ -94,11 +94,11 @@ extend:
 - the anchored family (`replace`, `replace_match`, `insert`, `copy`, `move`, `undo_last_change`) is not registered on a host without it;
 - declaring both is fatal either way, since a declared tool that never registered is a run error.
 
-Leave `tools:` out and this extension bounds the child instead: path tools are judged by `scope`, executors and always-refused tools stay refused, and other tools are filtered only by whichever optional lists are configured. Omitting `allowTools` and `denyTools` leaves non-path tools unrestricted; with `allowTools` present, a name outside it is refused; with `denyTools` present, a listed name is always refused (it may be used alone as a pure blacklist). The anchored family counts as path tools that write — they need a `write` grant, not an `allowTools` entry. A role that really wants a hard tool ceiling may keep a list, but only of names every host has: `read`, `grep`, `find`, `ls`, `bash`, `write`.
+Leave `tools:` out and this extension bounds the child instead: path tools are judged by `scope`, executors and always-refused tools stay refused, and other tools are filtered only by whichever optional lists are configured. Omitting `allowTools` and `denyTools` leaves non-path tools unrestricted; with `allowTools` present, a name outside it is refused; with `denyTools` present, a listed name is always refused (it may be used alone as a pure blacklist). The anchored family counts as path tools that write — they need a `write` grant, not an `allowTools` entry. A role that really wants a hard tool ceiling may keep a list, but only of names every host has: `read`, `grep`, `find`, `ls`, `bash`, `write`. In `allowTools` / `denyTools`, the literal `subagent` stands for pi-subagents 0.91's nine `subagent*` tools (including `subagent_workflow`) plus the internal `subagent_launch`.
 
 **`systemPromptMode:` — use `append`.** pi-subagents prepends `<active_agent name="…"/>` to the child prompt in *both* modes, so role identity resolves either way; the difference is what else is in there. `append` keeps the harness system prompt and adds the role body. `replace` makes the role body the entire system prompt: the child loses the standard instructions it needs to use tools well.
 
-**`subagentOnlyExtensions:` — only for foreground dispatches.** Value is the absolute path of the loaded entry, e.g. `~/.pi/agent/npm/node_modules/pi-subagents-extend/src/index.ts` written out in full (no `~`). It names the *installed* copy on purpose: the same file ambient already loads for background children. When both copies do end up in one session, this extension registers once per session, so the second copy is inert rather than a second judge.
+**`subagentOnlyExtensions:` — only for foreground dispatches.** Value is the absolute path of the loaded entry, e.g. `~/.pi/agent/npm/node_modules/pi-subagents-extend/src/index.ts` written out in full (no `~`). It names the *installed* copy on purpose: the same file ambient already loads for background children. When both copies do end up in one session, this extension registers once per session, so the second copy is inert rather than a second judge. With pi-subagents 0.91 `machine` placement, extension paths are not copied to the machine and `subagentOnlyExtensions` sources are compared as package identities, so an absolute path is refused there; the placed machine must load the package itself and the role md must name it in a package-source form.
 
 
 ## Step 2b: install dependencies in `setup.preExec`
@@ -278,7 +278,9 @@ subagent(agent: "coder", model: "buddy/coder-d", task: "<task description>")
 subagent(
   agent: "<agent-name>",
   task: "<task description>",
-  extensionBindings: { "pi-subagents-extend/1": { "permissions": { "scope": ["<file/directory glob>", "..."] } } }
+  options: {
+    extensionBindings: { "pi-subagents-extend/1": { "permissions": { "scope": ["<file/directory glob>", "..."] } } }
+  }
 )
 ```
 
@@ -288,18 +290,20 @@ subagent(
 subagent(
   agent: "<agent-name>",
   task: "<task description>; run typecheck afterwards and report the result",
-  extensionBindings: {
-    "pi-subagents-extend/1": {
-      "permissions": {
-        "scope": ["<file/directory glob>"],
-        "bash": { "allow": ["pnpm run typecheck", "pnpm test"] }
+  options: {
+    extensionBindings: {
+      "pi-subagents-extend/1": {
+        "permissions": {
+          "scope": ["<file/directory glob>"],
+          "bash": { "allow": ["pnpm run typecheck", "pnpm test"] }
+        }
       }
     }
   }
 )
 ```
 
-`extensionBindings` is a top-level parameter of `subagent` only: a `tasks` item, a `chain` step and a workflow script cannot carry it. That is the reason to put the policy in the role md — a fan-out has nowhere else to put it.
+`extensionBindings` is a field of the dispatch's `options` object in pi-subagents 0.91 (older releases took it at the top level; this plugin reads both). On `subagent` and `subagent_workflow` it is the default payload for that call and its children; a `tasks` item, a `chain` step and a workflow script still cannot carry their own bindings, so a fan-out whose roles need different policies gets them from the role md.
 
 The dispatch spells the same fields differently from the role md: `writeScope` and `maxDenies` / `maxWriteDenies` instead of `write` and `budgets.deny` / `budgets.writeDeny`, and it nests them under `permissions`. Those spellings are not interchangeable. A field the dispatch names replaces the md's list (`allowTools`, `bash.allow`, `bash.writablePaths`); `bash.deny` and `denyTools` are unioned and no dispatch can narrow them; an explicit empty array in a dispatch empties that replaced column, while omitting it means no list at all.
 

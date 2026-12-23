@@ -5,8 +5,8 @@
  * 不拦调用、不计数。显式 false 是调用方主动要求共享工作树，必须原样保留。
  */
 
-/** pi-subagents 的两种派单工具：外层 subagent 与工作流里的嵌套 subagent_launch。 */
-export const WORKTREE_TOOLS = new Set(["subagent", "subagent_launch"]);
+/** pi-subagents 的派单工具：subagent、subagent_workflow 与工作流里的嵌套 subagent_launch。 */
+export const WORKTREE_TOOLS = new Set(["subagent", "subagent_launch", "subagent_workflow"]);
 
 /**
  * 该不该把 `input.worktree` 填成 true。

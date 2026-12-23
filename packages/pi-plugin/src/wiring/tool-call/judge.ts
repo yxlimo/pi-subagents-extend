@@ -6,6 +6,7 @@ import { allEntries, commandMatches, deniedEntry, deniedEnvAssignment, pathCandi
 import { dispatchToolFaceRefusal, headEntriesHint, warnUnresolvedAgentName, warnUntrackedWorktreeProfile } from "../../notices.ts";
 import { STOP_NOTICE } from "../../probe.ts";
 import { shouldDefaultWorktree, WORKTREE_TOOLS } from "../../worktree-default.ts";
+import { dispatchExtensionBindings, EXTENSION_BINDING_TOOLS, toolListCovers } from "../../subagent-tools.ts";
 import { agentMdDirs, BINDING_NAMESPACE, bindingKey, readExtendBlock, resolveAgentFile, worktreeFromBlock } from "../../role-config.ts";
 import { asObject, matches, type Policy } from "../../policy/index.ts";
 import { expandPath, privatisedDirs, resolveComparable, underRoot } from "../../paths/index.ts";
@@ -185,13 +186,13 @@ function reportWorktreeProblems(mdFile: string, problems: string[], warn: (messa
 function worktreePolicyFor(
 	cwd: string,
 	call: Record<string, unknown> | undefined,
-	agent: string,
-	/** 调用方（预检）已解析过的 md 文件；缺省时按 agent 现场解析，目录序与 resolveAgentFile 相同。 */
+	agent: string | undefined,
+	/** 调用方（预检）已解析过的 md 文件；缺省时按 agent 现场解析，目录序与 resolveAgentFile 相同。agent 缺省（subagent_workflow、tasks 数组没有顶层 agent）时不读任何 md，只看调用自带 bindings 与会话配置。 */
 	resolvedMdFile: string | undefined,
 	/** 配置写错时说出来：这条通路决定派单建不建工作树，闷着等于静默失效。 */
 	warn: (message: string) => void,
 ): WorktreeStrategy {
-	const mdFile = resolvedMdFile ?? (resolveAgentFile(agent, cwd, homedir()) ?? undefined);
+	const mdFile = resolvedMdFile ?? (agent ? (resolveAgentFile(agent, cwd, homedir()) ?? undefined) : undefined);
 	const read = mdFile ? readExtendBlock(mdFile) : undefined;
 	const parsed = worktreeFromBlock(read?.block ?? {});
 	// 这份配置决定「派单建不建工作树」，写错了就静默不建 —— 实测过：调用方以为 md 生效，
@@ -317,15 +318,17 @@ export const judgeToolCall = async ({
 	// 而这两条判的是 pi-subagents 自己的解析与宿主工具面，跟本层策略激活与否无关。
 	// 补值不是拒绝，不进 deny 预算；预检的拒绝是配置冲突，只拒不计（放宽授权治不了它）。
 	if (WORKTREE_TOOLS.has(event.toolName)) {
-		const candidate = event.input as { agent?: unknown; worktree?: unknown; extensionBindings?: unknown } | undefined;
+		const candidate = event.input as { agent?: unknown; worktree?: unknown } | undefined;
+		const cwd = ctx.cwd ?? process.cwd();
+		let mdFile: string | undefined;
+		let name: string | undefined;
 		const agent = candidate?.agent;
 		if (candidate && typeof agent === "string" && agent.trim()) {
-			const cwd = ctx.cwd ?? process.cwd();
-			const name = agent.trim();
+			name = agent.trim();
 			// check 1 / check 2：md 解析得到就比工具面，解析不到就告警一次。都在 spawn 之前
 			// 发生 —— 派单失败得快，是因为 pi-subagents 在子会话起来之后才检查这些，报出来的
 			// 话没人能照着改；这里把同一件事提前到 tool_call，且带上因果。
-			const mdFile = resolveAgentFile(name, cwd, homedir()) ?? undefined;
+			mdFile = resolveAgentFile(name, cwd, homedir()) ?? undefined;
 			if (!mdFile) {
 				// check 2 只告警不拒：builtin 代理（worker、scout、delegate…）本来就没有
 				// md，拒了会打死最常见的用法。告警让「名字其实落在了 builtin 别名上、
@@ -344,9 +347,11 @@ export const judgeToolCall = async ({
 					}
 				}
 			}
+		}
+		if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
 			// 只有 worktree 这一个决策把本次派单自带的 bindings 叠在会话 bindings 之上；
 			// 其余策略解析仍用会话启动时定格的那一份，范围不因单次派单而变。
-			const own = asObject(candidate.extensionBindings)?.[bindingKey()];
+			const own = asObject(dispatchExtensionBindings(candidate))?.[bindingKey()];
 			const strategy = worktreePolicyFor(cwd, { ...w.call.config, ...w.call.blocks, ...asObject(own) }, name, mdFile, w.uiWarning);
 			if (shouldDefaultWorktree(strategy, event.toolName, event.input)) {
 				candidate.worktree = true;
@@ -356,9 +361,8 @@ export const judgeToolCall = async ({
 	}
 	// 只有这个扩展被装进主会话时才看得到派单载荷（默认并非如此）：子会话在 session_start
 	// 就消费掉 bindings，tool_call 里根本没有。别把「这里没告警」当成坏掉来报。
-	if (!warnedDispatchVersion && (event.toolName === "subagent" || event.toolName === "subagent_launch")) {
-		const candidate = event.input as { extensionBindings?: unknown } | undefined;
-		const incoming = asObject(candidate?.extensionBindings);
+	if (!warnedDispatchVersion && EXTENSION_BINDING_TOOLS.has(event.toolName)) {
+		const incoming = dispatchExtensionBindings(event.input);
 		const wrongKey = incoming && Object.keys(incoming).find(
 				(key) => key.startsWith(`${BINDING_NAMESPACE}/`) && key !== bindingKey(),
 		);
@@ -371,7 +375,7 @@ export const judgeToolCall = async ({
 	}
 	if (!w.policy.active) return;
 	// 工具黑名单：命中的工具一律拒绝（纯黑名单模式下不需要也不允许 allowTools 放行它）。
-	if (w.policy.denyTools.includes(event.toolName)) {
+	if (toolListCovers(w.policy.denyTools, event.toolName)) {
 		return deny(
 			`pi-subagents-extend: tool ${event.toolName} is blocked by denyTools (source: ${w.policy.source}). A deny entry is a restriction; no allow entry can widen it.`,
 		);
@@ -579,7 +583,7 @@ export const judgeToolCall = async ({
 	}
 	// 工具白名单：没配 allowTools 时不设额外限制（denyTools 已在入口检查）；配了才必须命中。
 	if (!w.policy.allowToolsConfigured) return undefined;
-	if (w.policy.allowTools.includes(event.toolName)) return undefined;
+	if (toolListCovers(w.policy.allowTools, event.toolName)) return undefined;
 
 	return bail(
 		w,

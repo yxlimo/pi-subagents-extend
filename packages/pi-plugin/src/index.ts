@@ -6,7 +6,8 @@
  *
  * 配置有两条来源：
  * 1. pi-subagents 的 extensionBindings（派单载荷）。父代理在 subagent 工具调用里传：
- *      extensionBindings: { "pi-subagents-extend/1": { "permissions": { "scope": ["src/auth/**"], "maxReads": 20 } } }
+ *      options: { extensionBindings: { "pi-subagents-extend/1": { "permissions": { "scope": ["src/auth/**"], "maxReads": 20 } } } }
+ *    旧版顶层 extensionBindings 仍兼容，但 pi-subagents 0.91 只认 options.extensionBindings。
  *    命名空间键下只放 permissions；worktree 是它的同级键，不放进 permissions。
  *    pi-subagents 把它编码进 PI_SUBAGENT_EXTENSION_BINDINGS 传给子代理，本扩展在
  *    激活时（factory）一次性读取。前台子代理的这个环境变量只在会话启动前存在，

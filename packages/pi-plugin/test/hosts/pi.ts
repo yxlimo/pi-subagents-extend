@@ -1,7 +1,6 @@
 // Drives a scenario through a real pi session. The fake-tools fixture is
 // deliberately absent here: the subagent call under test must reach the real
 // pi-subagents tool, not a stub that shadows it.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -78,11 +77,8 @@ export const piDriver: HostDriver = {
 	name: "pi",
 
 	async run({ project, agentDir, prompt, timeoutMs }): Promise<HostRun> {
-		// pi-subagents activates its tools lazily by default; a scripted parent
-		// has no chance to call subagents_enable, so make them active up front.
-		const configPath = join(agentDir, "extensions", "subagent", "config.json");
-		mkdirSync(dirname(configPath), { recursive: true });
-		if (!existsSync(configPath)) writeFileSync(configPath, JSON.stringify({ toolActivation: "eager" }));
+		// pi-subagents 0.91 declares its core subagent tools eagerly; the old
+		// `toolActivation: "eager"` config key is removed and fails to load.
 		const client = new RpcClient({
 			cwd: project,
 			cliPath: PI_CLI,

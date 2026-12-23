@@ -298,10 +298,10 @@ Two traps are measured, both in the pi driver:
    `models.json` written into that directory is what declares the mock as an OpenAI-completions
    provider with its `baseUrl` at `mockUrl`. Nothing in the caller's own configuration participates.
 
-The pi driver also writes `{ toolActivation: "eager" }` into the extension's config, because a
-scripted parent has no turn to call `subagents_enable`, and it deliberately does **not** register
-the fake-tools fixture — the subagent call under test must reach the real pi-subagents tool, not a
-stub that shadows it.
+The pi driver deliberately does **not** register the fake-tools fixture — the subagent call under
+test must reach the real pi-subagents tool, not a stub that shadows it. pi-subagents 0.91 declares
+its core subagent tools eagerly; the old `{ toolActivation: "eager" }` config key was removed and
+now fails the extension load, so no config file is written.
 
 ## Real-model runs
 

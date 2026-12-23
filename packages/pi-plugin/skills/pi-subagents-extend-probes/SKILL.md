@@ -98,26 +98,19 @@ warn only blocks a single tool_call and writes the reason to it; stop is a **har
 
 ## Working with pi-subagents' built-in capabilities
 
-Delegation rules (how to write a brief, one writer per cwd, how to use resume/steer) follow **pi-subagents' built-in skill**; this skill only covers the probe layer: scope restrictions govern "what can be touched", probes govern "whether progress is being made".
+Delegation rules (how to write a brief, one writer per cwd, how to use resume/steer) follow pi-subagents' tool descriptions and docs; this skill only covers the probe layer: scope restrictions govern "what can be touched", probes govern "whether progress is being made".
 
-pi-subagents' own skill defines how to wait; this skill does not restate it. To check details, read one section on demand rather than reading it all:
+pi-subagents 0.91 removed the bundled `pi-subagents` skill and the old `subagent({ action: "guide" })` call. Each of the nine tools and the rarely used `subagent_*` tools has its own description; for details read the matching section in pi-subagents' docs (`docs/tool-reference.md`, `docs/workflows.md`, `docs/watchdog.md`), or call the tool that owns it.
 
-```js
-subagent({ action: "guide", options: { topic: "tool-reference/execution-parameters" } })
-subagent({ action: "guide", options: { topic: "workflows/supervisor-coordination-child-asks-parent" } })
-```
-
-The topics listed below are real section names in pi-subagents' bundled documentation; after a version upgrade, read them at the same address.
-
-| What you want to look up | guide topic |
+| What you want to look up | Tool / doc section |
 | --- | --- |
-| `timeoutMs` / `toolTimeoutMs` / `checkpointBeforeDeadlineMs` / `toolBudget` / `extensionBindings` | `tool-reference/execution-parameters` |
-| Subagent status and transcript | `tool-reference/status` |
-| Retaining subagents, resume eligibility | `tool-reference/retained-children` |
-| Exact semantics of resume / steer / stop | `tool-reference/resume`, `tool-reference/steer`, `tool-reference/stop` |
-| Acceptance evidence and gates | `tool-reference/acceptance-gates` |
-| A subagent proactively asking its parent (`contact_supervisor`) | `workflows/supervisor-coordination-child-asks-parent` |
-| When the LLM watchdog runs and model choice | `watchdog/when-it-runs`, `watchdog/choosing-a-model` |
+| `timeoutMs` / `toolTimeoutMs` / `checkpointBeforeDeadlineMs` / `toolBudget` / `extensionBindings` | `subagent` / `subagent_workflow` `options`; `docs/tool-reference.md` § Launch options |
+| Subagent status and transcript | `subagent_status`; `docs/tool-reference.md` |
+| Retaining subagents, resume eligibility | `subagent_resume`; `docs/tool-reference.md` § Retained children |
+| Exact semantics of resume / steer / stop | `subagent_resume`, `subagent_steer`, `subagent_stop`; `docs/tool-reference.md` |
+| Acceptance evidence and gates | `docs/tool-reference.md` § Acceptance gates |
+| A subagent proactively asking its parent (`contact_supervisor`) | `docs/workflows.md` § Supervisor coordination (child asks parent) |
+| When the LLM watchdog runs and model choice | `subagent_watchdog`; `docs/watchdog.md` § When it runs, § Choosing a model |
 
 Probes only handle deterministic signals (counts, time, path patterns); the items below handle other concerns and need no probe once configured.
 
@@ -131,7 +124,7 @@ Probes only handle deterministic signals (counts, time, path patterns); the item
 | Cap on total tool calls | Native `toolBudget` | `{ soft, hard, block }`; at hard, read/grep/find/ls are blocked by default. **Do not set it for implementation subagents** (reads get blocked before writes) |
 | Semantic quality: missed tests, out-of-scope changes, loop risk | Native LLM watchdog | `subagents.watchdog`, boundary review + cadence review every N tools; high severity is surfaced to the model |
 | Delivery acceptance: which files changed, whether tests ran | Native acceptance gate | `options.gate: "pnpm test"` or `acceptance: { level, criteria, evidence, verify }` |
-| Subagent needs resources/authorization mid-task | `contact_supervisor` / `intercom` | Always allowed; the parent can also interject via `subagent({ action: "steer", id, message })` |
+| Subagent needs resources/authorization mid-task | `contact_supervisor` / `intercom` | Always allowed; the parent can also interject via `subagent_steer({ id, message })` |
 | Idling, spinning, not finishing after verification, writing temporary files carelessly | **Probes** | The items above in this document |
 
 ### How they combine

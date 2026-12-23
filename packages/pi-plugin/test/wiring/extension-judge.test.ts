@@ -384,3 +384,162 @@ function writeAgentMdRaw({ cwd, role, frontmatter }: { cwd: string; role: string
   h.restore()
   console.log("  ok   a malformed worktree block warns once, naming the md and the cost")
 }
+
+// 14. pi-subagents 0.91 carries a dispatch's extensionBindings nested at
+//     `input.options.extensionBindings`. The wrong-namespace version warning must
+//     read that nested shape (and the subagent_workflow tool), even with no policy
+//     active — the warning ran before the policy gate before, and stays there.
+{
+  const proj = join(workdir, "judge-version-nested")
+  const h = await dispatchHandler({ cwd: proj })
+  const outcome = await h.call("subagent_workflow", {
+    options: { extensionBindings: { "pi-subagents-extend/2": { worktree: true } } },
+  })
+  assert.equal(outcome, undefined, "the version warning warns, it does not refuse the dispatch")
+  const warns = h.ui.filter((m) => m.includes("declares binding"))
+  assert.equal(warns.length, 1, `a nested wrong-version binding warns, got: ${JSON.stringify(h.ui)}`)
+  assert.ok(warns[0].includes('declares binding "pi-subagents-extend/2"'), `the warning names the declared key, got: ${warns[0]}`)
+  assert.ok(warns[0].includes('supports "pi-subagents-extend/1"'), `the warning names the supported key, got: ${warns[0]}`)
+  const again = await h.call("subagent", {
+    options: { extensionBindings: { "pi-subagents-extend/2": { worktree: true } } },
+  })
+  assert.equal(again, undefined, "the repeat dispatch still runs")
+  assert.equal(h.ui.filter((m) => m.includes("declares binding")).length, 1, "the version warning is issued once per process")
+  h.restore()
+  console.log("  ok   a nested options.extensionBindings wrong version warns on subagent_workflow")
+}
+
+// 15. The per-dispatch worktree override reads the nested 0.91 shape too: a
+//     dispatch whose own bindings say worktree: true fills input.worktree even
+//     when the role md never asked for one; an explicit input.worktree: false
+//     still suppresses it.
+{
+  const proj = join(workdir, "judge-worktree-nested")
+  writeAgentMd({
+    cwd: proj,
+    role: "wt-nested",
+    extend: { permissions: { scope: ["."] } },
+  })
+  const h = await dispatchHandler({ cwd: proj })
+  const input: Record<string, unknown> = {
+    agent: "wt-nested",
+    task: "x",
+    options: { extensionBindings: { "pi-subagents-extend/1": { worktree: true } } },
+  }
+  assert.equal(await h.call("subagent", input), undefined, "filling the default is not a refusal")
+  assert.equal(input.worktree, true, "a nested per-dispatch worktree: true fills the input default")
+  const refused: Record<string, unknown> = {
+    agent: "wt-nested",
+    task: "x",
+    worktree: false,
+    options: { extensionBindings: { "pi-subagents-extend/1": { worktree: true } } },
+  }
+  assert.equal(await h.call("subagent", refused), undefined, "an explicit false is not a refusal either")
+  assert.equal(refused.worktree, false, "an explicit input.worktree: false stays untouched")
+  const legacy: Record<string, unknown> = {
+    agent: "wt-nested",
+    task: "x",
+    extensionBindings: { "pi-subagents-extend/1": { worktree: true } },
+  }
+  assert.equal(await h.call("subagent", legacy), undefined, "legacy top-level filling is not a refusal")
+  assert.equal(legacy.worktree, true, "a legacy top-level worktree: true still fills the input default")
+  h.restore()
+  console.log("  ok   nested and legacy per-dispatch worktree: true fill the default; explicit false is untouched")
+}
+
+// 16. Tools without a top-level agent (subagent_workflow, and subagent carrying a
+//     tasks array) have no role md to resolve, but their own nested bindings still
+//     decide the worktree default for the call.
+{
+  const h = await dispatchHandler({ cwd: join(workdir, "judge-workflow-worktree") })
+  const workflow: Record<string, unknown> = {
+    options: { extensionBindings: { "pi-subagents-extend/1": { worktree: true } } },
+  }
+  assert.equal(await h.call("subagent_workflow", workflow), undefined, "filling the default is not a refusal")
+  assert.equal(workflow.worktree, true, "subagent_workflow fills worktree from its own nested bindings")
+  const workflowFalse: Record<string, unknown> = {
+    worktree: false,
+    options: { extensionBindings: { "pi-subagents-extend/1": { worktree: true } } },
+  }
+  assert.equal(await h.call("subagent_workflow", workflowFalse), undefined, "an explicit false is not a refusal either")
+  assert.equal(workflowFalse.worktree, false, "an explicit subagent_workflow worktree: false stays untouched")
+  const batched: Record<string, unknown> = {
+    tasks: [{ agent: "wt-nested", task: "x" }],
+    options: { extensionBindings: { "pi-subagents-extend/1": { worktree: true } } },
+  }
+  assert.equal(await h.call("subagent", batched), undefined, "filling the default is not a refusal")
+  assert.equal(batched.worktree, true, "a tasks-array subagent fills worktree from its own nested bindings")
+  h.restore()
+  console.log("  ok   subagent_workflow and tasks-array dispatches fill worktree from their own nested bindings")
+}
+
+// 17. pi-subagents 0.91 split `subagent` into nine declared tools plus the internal
+//     subagent_launch, and expands a configured literal `subagent` to all of them.
+//     allowTools: ["subagent"] must therefore let the split tools through, without
+//     widening to unrelated tools.
+{
+  const h = await handler({
+    bindings: JSON.stringify({
+      "pi-subagents-extend/1": { scope: ["**"], allowTools: ["subagent"] },
+    }),
+  })
+  const splitTools = [
+    "subagent",
+    "subagent_agents",
+    "subagent_status",
+    "subagent_steer",
+    "subagent_resume",
+    "subagent_stop",
+    "subagent_wait",
+    "subagent_reply",
+    "subagent_workflow",
+    "subagent_launch",
+  ]
+  for (const tool of splitTools) {
+    assert.equal(await h.call(tool, {}), undefined, `allowTools [subagent] allows ${tool}`)
+  }
+  const other = await h.call("webfetch", { url: "https://example.com" })
+  assert.ok(other && other.block, "allowTools [subagent] does not widen to unrelated tools")
+  assert.match(String(other.reason), /not on the allow list/)
+  h.restore()
+  console.log("  ok   allowTools [subagent] allows the split subagent tools and nothing else")
+}
+
+// 18. The same expansion on the deny side: denyTools: ["subagent"] refuses every
+//     split tool, while an explicit individual entry refuses only that tool.
+{
+  const h = await handler({
+    bindings: JSON.stringify({
+      "pi-subagents-extend/1": { scope: ["**"], denyTools: ["subagent"] },
+    }),
+  })
+  const splitTools: [string, Record<string, unknown>][] = [
+    ["subagent", {}],
+    ["subagent_agents", {}],
+    ["subagent_status", { id: "x" }],
+    ["subagent_steer", { id: "x", message: "y" }],
+    ["subagent_resume", { id: "x", message: "y" }],
+    ["subagent_stop", { ids: ["x"] }],
+    ["subagent_wait", {}],
+    ["subagent_reply", { id: "x", message: "y" }],
+    ["subagent_workflow", {}],
+    ["subagent_launch", {}],
+  ]
+  for (const [tool, input] of splitTools) {
+    const refused = await h.call(tool, input)
+    assert.ok(refused && refused.block, `denyTools [subagent] refuses ${tool}`)
+    assert.match(String(refused.reason), /blocked by denyTools/, `the ${tool} refusal names denyTools, got: ${refused.reason}`)
+  }
+  h.restore()
+  const single = await handler({
+    bindings: JSON.stringify({
+      "pi-subagents-extend/1": { scope: ["**"], denyTools: ["subagent_status"] },
+    }),
+  })
+  assert.equal(await single.call("subagent_workflow", {}), undefined, "denying subagent_status alone leaves subagent_workflow unrestricted")
+  const refusedStatus = await single.call("subagent_status", { id: "x" })
+  assert.ok(refusedStatus && refusedStatus.block, "an explicit denyTools entry still refuses its tool")
+  assert.match(String(refusedStatus.reason), /blocked by denyTools/)
+  single.restore()
+  console.log("  ok   denyTools [subagent] refuses the split tools; an explicit entry refuses only its tool")
+}

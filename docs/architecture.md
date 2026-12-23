@@ -70,7 +70,7 @@ not, so a child cannot stay in the warning tier by asking for help between probe
 Two, and either can stand alone:
 
 - **Bindings**, passed by the parent on each dispatch as
-  `extensionBindings: { "pi-subagents-extend/1": { "permissions": { … } } }`. pi-subagents encodes them into
+  `options: { extensionBindings: { "pi-subagents-extend/1": { "permissions": { … } } } }` in pi-subagents 0.91 (older releases took the same key at top level, and this plugin reads both). pi-subagents encodes them into
   `PI_SUBAGENT_EXTENSION_BINDINGS`; the extension reads that variable once at activation, because
   it exists only until a foreground subagent's session starts and is then restored.
 - **The role md**, the per-role default declared in the role's own agent definition

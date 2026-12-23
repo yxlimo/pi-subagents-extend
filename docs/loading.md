@@ -38,6 +38,8 @@ A subagent's own confinement does **not** depend on the parent being loaded: the
 `child-context.ts` by absolute path in `subagentOnlyExtensions`, so the child loads it whether or not
 the parent has this package. The parent-side features above are the ones that quietly do nothing.
 
+With a `machine`-placed child, pi-subagents 0.91 does not copy extension paths: the target machine loads the package from its own settings, and the role md's `subagentOnlyExtensions` must name it as a package source (`npm:<name>[@<version>]` etc.) rather than an absolute path; the machine's `packages` must load the same identity with no `extensions` filter and without `autoload: false` (a project entry with `autoload: false` and no `extensions` filter adds nothing, so the user entry stays in force and is accepted).
+
 ## Installing
 
 The supported distribution is npm. No development symlink, in this repo or globally:

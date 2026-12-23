@@ -67,11 +67,13 @@ The parent passes the scope on each dispatch:
 subagent(
   agent: "worker",
   task: "Fix the null pointer in login.ts",
-  extensionBindings: { "pi-subagents-extend/1": { "permissions": { "scope": ["src/auth/**"], "maxReads": 20 } } }
+  options: {
+    extensionBindings: { "pi-subagents-extend/1": { "permissions": { "scope": ["src/auth/**"], "maxReads": 20 } } }
+  }
 )
 ```
 
-The namespace key never holds policy fields directly: a dispatch wraps them in `permissions`. A dispatch's `extensionBindings` and the role md's `extend.permissions` block use the same fields under different spellings: the dispatch spells the write scope `writeScope`, the deny budgets `maxDenies` / `maxWriteDenies`, plus the dispatch-only `maxReads`; the role md spells the write scope `write` and the budgets `budgets.deny` / `budgets.writeDeny`. `worktree` is a sibling of `permissions` in a dispatch, never a field inside it; the role md also keeps `worktree` as a separate block. Those spellings are not interchangeable. `setup` and `output` in a dispatch are ignored with a warning; put `setup.preExec` and `output.deliverable` in the role md.
+The namespace key never holds policy fields directly: a dispatch wraps them in `permissions`. In pi-subagents 0.91, a dispatch carries them under `options.extensionBindings` (older releases took the same key at the top level, and this plugin still reads that shape). A dispatch's `extensionBindings` and the role md's `extend.permissions` block use the same fields under different spellings: the dispatch spells the write scope `writeScope`, the deny budgets `maxDenies` / `maxWriteDenies`, plus the dispatch-only `maxReads`; the role md spells the write scope `write` and the budgets `budgets.deny` / `budgets.writeDeny`. `worktree` is a sibling of `permissions` in a dispatch, never a field inside it; the role md also keeps `worktree` as a separate block. Those spellings are not interchangeable. `setup` and `output` in a dispatch are ignored with a warning; put `setup.preExec` and `output.deliverable` in the role md.
 
 That is the whole idea: `scope` is what the subagent may read, and writes and shell are off until
 named; the sandboxed bash network is on unless a binding sets `bash.network: false`. A reviewer, for example, reads the repository and writes exactly one
