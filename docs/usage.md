@@ -30,13 +30,13 @@ subagent(
 )
 ```
 
-In pi-subagents 0.91 `extensionBindings` is a field of the dispatch's `options` object (on `subagent` and `subagent_workflow`); older releases took it at the top level, and this plugin still reads that legacy shape. The namespace key never holds policy fields directly: a dispatch wraps them in `permissions`. The role md's `extend.permissions` block uses the same fields under different spellings: it spells the write scope `write` and the deny budgets `budgets.deny` / `budgets.writeDeny`; a dispatch uses `writeScope`, `maxDenies` and `maxWriteDenies`, plus the dispatch-only `maxReads`. `worktree` is a sibling of `permissions` in a dispatch, never a field inside it; the role md also keeps `worktree` as a separate block. Those spellings are not interchangeable. `setup` and `output` in a dispatch are ignored with a warning; put `setup.preExec` and `output.deliverable` in the role md. `brief` and `handoff` are blocks, not policy: a namespace carrying only blocks — for example the `handoff.root` a parent dispatch injects for its own repo — is accepted without activating a policy, unknown keys are still refused first, and `read_task_brief` stays reachable in every child session.
+In pi-subagents 0.91 `extensionBindings` is a field of the dispatch's `options` object (on `subagent` and `subagent_workflow`); older releases took it at the top level, and this plugin still reads that legacy shape. The namespace key never holds policy fields directly: a dispatch wraps them in `permissions`. The role md's `extend.permissions` block uses the same fields under different spellings: it spells the write scope `write` and the deny budgets `budgets.deny` / `budgets.writeDeny`; a dispatch uses `writeScope`, `maxDenies` and `maxWriteDenies`, plus the dispatch-only `maxReads`. `worktree` is a sibling of `permissions` in a dispatch, never a field inside it; the role md also keeps `worktree` as a separate block. Those spellings are not interchangeable. `setup` and `output` in a dispatch are ignored with a warning; put `setup.preExec` and `output.deliverable` in the role md. `brief` and `handoff` are blocks, not policy: a namespace carrying only blocks — for example the `handoff.root` a parent dispatch injects for its own repo — is accepted without activating a policy, unknown keys are still refused first, and `read_task_brief` stays reachable in every child session. `brief` names the dispatch's task-brief file under the handoff root (relative to it, or absolute with its real path inside it); the child reads it verbatim with `read_task_brief`, which takes no arguments, and a missing, non-file or out-of-root path is a visible error. `read_task_brief` is always allowed in the child — judged before `denyTools`, `allowTools`, a stop and the probe boundary — and reading it does not reset the denial counters, because the brief is task input, not progress. The parent does not write `handoff` by hand: a `subagent` or `subagent_workflow` dispatch gets `handoff.root` naming its repo's handoff directory injected automatically (`subagent_launch` does not), even when the parent session has no bindings of its own. See [Task briefs and reports](#task-briefs-and-reports-the-handoff-root).
 
 | Field | Level | Type | Meaning |
 | --- | --- | --- | --- |
 | `scope` | `permissions` | `string[]` | Globs describing what the subagent may read. Required; an empty array refuses all file access. Relatives are bound to the task tree; an **absolute** entry is an absolute grant and may point outside it, symmetric with `writeScope` — that is how a parent hands a child evidence the repo does not contain (a reference checkout, a design document). It is a prefix compared on real paths, and it names the path itself: a symlink inside the tree still cannot reach an absolute grant's directory from somewhere else, because the grant is what the parent wrote down. Outside the sandbox, the same prefixes also stop a bash argument from being refused as outside the working tree. |
 | `writeScope` | `permissions` | `string[]` | Globs describing what a write tool may touch (`edit`/`write`, or the host's anchored-editing family: `replace`, `replace_match`, `insert`, `copy`, `move`, `undo_last_change`). Defaults to `scope`; an empty array makes writing impossible while reads keep working. Relatives are bound to the task tree; an **absolute** entry is an absolute grant and may point outside it (a review writing one report file). A refused write is charged to `maxWriteDenies`, not `maxDenies`, and the refusal points at a report. |
-| `readOnly` | `permissions` | `boolean` | Refuse `edit` and `write`. On its own it is the same as `writeScope: []`; an explicit `writeScope` alongside it wins, so "read-only except this one file" is expressible. Charged to `maxWriteDenies`, answered with a report rather than an escalation. A **dispatch** that sets this without its own `writeScope` is read-only even when the role md carries one (`review`'s report directory is the shape): the dispatch's intent wins. Name a `writeScope` in the same layer to keep "read-only except this one file". |
+| `readOnly` | `permissions` | `boolean` | Refuse `edit` and `write`. On its own it is the same as `writeScope: []`; an explicit `writeScope` alongside it wins, so "read-only except this one file" is expressible. Charged to `maxWriteDenies`, answered with a report rather than an escalation. A **dispatch** that sets this without its own `writeScope` is read-only even when the role md carries one (a role md permitting one report file is that shape): the dispatch's intent wins. Name a `writeScope` in the same layer to keep "read-only except this one file". |
 | `maxReads` | `permissions` | `number` | Cap on successful reads. |
 | `allowTools` | `permissions` | `string[]` | Tool allowlist. **Omitted means no tool allowlist restriction** (other than the deny list and the layers that judge path tools/executors); an explicit array — including `[]` — restricts non-judged tools to that list. It cannot widen a path tool: names this layer already judges are judged first, so adding `replace` here does not let it write outside the write scope. A dispatch naming it replaces the role md's list; an omitted field is filled from the role md. A literal `subagent` stands for pi-subagents 0.91's nine `subagent*` tools (including `subagent_workflow`) plus the internal `subagent_launch`. |
 | `denyTools` | `permissions` | `string[]` | Tool denylist. Omitted means no denylist; when present it can be used alone as a pure blacklist. A listed tool is always refused, including one also in `allowTools`. A role md's entries are unioned in from the caller's own, so a dispatch can add deny entries but never remove one. A literal `subagent` stands for pi-subagents 0.91's nine `subagent*` tools (including `subagent_workflow`) plus the internal `subagent_launch`. |
@@ -182,7 +182,7 @@ A refusal names what refused it; read it instead of retrying a differently spell
 - Always refused: git commit, git push, …, rm -rf
 - Also writable: /home/me/.cache/pnpm/store
 - Budgets: 5 refusals in a row stop the session; 2 for writes
-- Deliverable: write the report to `/home/me/.pi/agent/pi-subagents-extend/handoffs/repos/project-ab12cd34/reports/coder-routing/reports/routing.md`; the parent reads it there.
+- Deliverable: write the report to `/home/me/.pi/agent/pi-subagents-extend/handoffs/repos/project-ab12cd34/reports/coder-routing/routing.md`; the parent reads it there.
 ```
 
 Every line comes from the **effective** policy — the role md merged with the dispatch that named it, with
@@ -203,6 +203,54 @@ host, not from here.
 Being a section rather than a rewrite of the system prompt keeps the parent's prompt cache intact: the
 text is stable for the whole session, so it is paid for once.
 
+## Task briefs and reports: the handoff root
+
+Task briefs and subagent reports are never written into a checkout — not the worktree, not the main
+checkout. Both live under one root in the user's agent directory, so a report survives the worktree it
+was produced in and a brief never becomes a file the repository has to carry:
+
+- agent directory: `PI_CODING_AGENT_DIR`, or `~/.pi/agent` when that variable is unset;
+- handoff root: `<agentDir>/pi-subagents-extend/handoffs`;
+- this repo's directory: `<handoffRoot>/repos/<repoKey>`, where `repoRoot` is the main checkout's root
+  (the same for a worktree child and the main session) and `<repoKey>` is the sanitised basename of
+  that root plus the first eight hex characters of its SHA-256. Sanitising a path segment folds every
+  character outside `[A-Za-z0-9._-]` to `_`, strips dots at both ends, and falls back to `x` when
+  nothing is left;
+- a report: `<repoHandoffRoot>/reports/<sanitised role>/<deliverable>`, with `deliverable` the role
+  md's relative `extend.output.deliverable` (see the `output` row above);
+- a brief: any file under the handoff root the parent chooses, named in the dispatch (below).
+
+A longer task's brief — acceptance criteria, investigation notes, a step list — is written under the
+handoff root (for example in this repo's directory, `briefs/<task>.md`) and named with the dispatch's
+`brief` block, a sibling of `permissions`:
+
+```json
+{ "pi-subagents-extend/1": { "brief": "repos/<repoKey>/briefs/fix-login.md", "permissions": { "scope": ["src/auth/**"], "maxReads": 20 } } }
+```
+
+The child reads that file verbatim with `read_task_brief`, which takes no arguments. The path may be
+relative to the handoff root or absolute; either way its real path must stay inside the root, and a
+missing, non-regular or out-of-root brief surfaces as a visible error rather than a silent empty task.
+`read_task_brief` is always allowed in a child session — it is judged before `denyTools`, `allowTools`,
+a stop and the probe boundary, so no allowlist entry is needed for it — and it does not reset the denial
+counters: reading the brief is input, not progress.
+
+The `handoff` block is the parent-side half of the same contract, normally written by the extension.
+When a session with this extension loaded dispatches `subagent` or `subagent_workflow`, the extension
+fills `handoff.root` with `<repoHandoffRoot>` (or keeps a valid explicit `root` already in the dispatch,
+and falls back to the default when one is invalid) — the internal `subagent_launch` gets no injection —
+and this happens even when the parent session itself carries no bindings.
+A namespace holding only such blocks is accepted without activating a policy; unknown keys in it are still refused first. After the dispatch returns, the parent's tool result is annotated with where
+the report landed:
+
+```text
+[handoff] child report: /home/me/.pi/agent/pi-subagents-extend/handoffs/repos/project-ab12cd34/reports/coder-routing/routing.md
+```
+
+One line per resolved role deliverable, deduplicated across the call. When the dispatch named no
+specific role, the annotation is instead `[handoff] child reports directory: <repoHandoffRoot>/reports`,
+so the parent still learns the directory to look in.
+
 ## Recommended scenarios
 
 Each JSON block in this section is the inner `permissions` object; put it under `permissions` in the namespace key when dispatching.
@@ -210,13 +258,16 @@ Each JSON block in this section is the inner `permissions` object; put it under 
 ### A reviewer that may write exactly one report
 
 The report is longer than a reply can carry, and a reviewer that cannot write has to compress it.
-`readOnly` alone forbids every write; naming one absolute path allows that file and nothing else.
+`readOnly` alone forbids every write; the one file it may write is its report, granted by the role
+md's `output.deliverable` — placed under the handoff root (see
+[Task briefs and reports](#task-briefs-and-reports-the-handoff-root)) and added to the write grants
+as that one absolute path, `readOnly` notwithstanding. The dispatch therefore stays read-only and
+names no `writeScope` for the report:
 
 ```json
 {
   "scope": ["."],
   "readOnly": true,
-  "writeScope": [".pi/review-reports"],
   "allowTools": ["read", "grep", "find", "ls", "bash", "write", "contact_supervisor"],
   "maxDenies": 12,
   "maxWriteDenies": 2,
@@ -224,13 +275,13 @@ The report is longer than a reply can carry, and a reviewer that cannot write ha
 }
 ```
 
-The grant is the path, not the name: `read` / `write` / the host's edit family are judged by the scopes
+The grant is the file, not the name: `read` / `write` / the host's edit family are judged by the scopes
 *before* `allowTools` is consulted, so listing `write` there neither authorises nor restricts it — the
 example lists it only because a reader otherwise wonders. Bash redirection (`>`, `>>`) is not refused by
-the command judge — the redirect stays inside its segment — so `rg foo > report.md` runs and the write
-itself is decided by the write grant: under `readOnly` the kernel refuses it, and the failed result says
-`[sandbox] … is outside the writes the parent granted`. The report still belongs in the `write` tool,
-where the path is judged before anything runs.
+the command judge — the redirect stays inside its segment — so `rg foo > <report path>` runs and the
+write itself is decided by the write grant: the deliverable's absolute handoff path is granted to both
+layers, and any other path is refused by the kernel with `[sandbox] … is outside the writes the parent
+granted`. The report still belongs in the `write` tool, where the path is judged before anything runs.
 
 That ordering has one consequence worth knowing: a tool this layer does not recognise is *not* judged by
 the scopes, so allowlisting a **new** write tool (a plugin's own edit tool) allows it unjudged. Declare
@@ -312,9 +363,10 @@ extend:
   permissions:
     scope: ["."]
     readOnly: true
-    write: [".pi/review-reports"]
     bash:
       deny: ["git push"]
+  output:
+    deliverable: review.md
 ---
 ```
 
@@ -378,9 +430,10 @@ in the allowlist), while omitting `bash` altogether leaves bash unrestricted (st
 same refusal.
 
 A dispatch that sets `readOnly: true` without a `writeScope` is read-only even when the role md carries
-one (`review`'s report directory is that shape): the read-only intent would otherwise be cancelled by
-a grant the dispatch never asked for. Add `"writeScope": [".pi/review-reports"]` in the same
-dispatch to keep "read-only except this one directory".
+a `write` list of its own: the read-only intent would otherwise be cancelled by a grant the dispatch
+never asked for. Add `"writeScope": ["<one absolute file>"]` in the same dispatch to keep "read-only
+except this one file" — and for a report file, prefer the role md's `output.deliverable`, which places
+the file under the handoff root and grants exactly it.
 
 When both layers are in play the refusal's `source:` names both —
 the role md plus `extensionBindings` — because the entry that answered may have come from either.

@@ -51,10 +51,10 @@ before it — no module imports `index.ts`, which is what keeps the layers one-w
 | `probe.ts` | gateway probing and the classification of a failure body |
 | `role-config.ts` | role-md resolution, the `extend` block, identity from the prompt |
 | `handoff.ts` | the handoff root, the per-repo key, report and brief paths, canonical root containment |
-| `deliverable.ts` | the main-checkout anchor (the legacy symlink helpers; no longer wired) |
+| `deliverable.ts` | the main-checkout anchor (`mainRepoRoot`) and deliverable path safety (`isSafeDeliverable`); handoff report/brief paths live in `handoff.ts` |
 | `context-scope.ts` | marker stripping and `.pi/main-only.md` injection |
 | `wiring/session-start.ts` | the startup warnings, probe arming |
-| `wiring/agent-start.ts` | the child's prompt sections, the role md read, deliverable wiring, `preExec`, the worktree decision |
+| `wiring/agent-start.ts` | the child's prompt sections, the role md read, deliverable placement under the handoff root (one granted file, no symlink), `brief`/`handoff` block inspection, `preExec`, the worktree decision |
 | `wiring/tool-call/paths.ts` | whether a path argument may be touched |
 | `wiring/tool-call/anchor.ts` | which file an anchor belongs to, from the sidecar |
 | `wiring/tool-call/judge.ts` | the tool_call gate chain, in order |
@@ -65,7 +65,13 @@ The order in `wiring/tool-call/judge.ts` is the semantics, not an implementation
 detail: safe tools pass before a stopped session blocks anything, configuration errors
 precede scope checks, and a refusal is charged to a budget only when more permission
 could have fixed it. A passing work call resets both counters; the three safe tools do
-not, so a child cannot stay in the warning tier by asking for help between probes.
+not, so a child cannot stay in the warning tier by asking for help between probes — and
+`read_task_brief` is in the same position on the counter, though judged earlier still: before
+`denyTools`, `allowTools`, the stop gate and the probe boundary, because it only ever returns the
+one brief file this dispatch configured under the handoff root. The same file is where the parent's
+dispatch preflight (`judge.ts`, before any policy is active) injects `handoff: { root }` into
+`subagent` / `subagent_workflow` calls and records the expected report paths, which `tool-result.ts`
+then annotates back as `[handoff] child report: …` lines.
 ## Configuration sources
 
 Two, and either can stand alone:
@@ -77,7 +83,7 @@ Two, and either can stand alone:
 - **The role md**, the per-role default declared in the role's own agent definition
   (`.pi/agents/<role>.md`, `extend:` block). See [Role defaults](#role-defaults).
 
-A dispatch's `extensionBindings` and the role md's `extend.permissions` block use the same fields under different spellings: the dispatch nests them under `permissions` and spells the write scope `writeScope`, the deny budgets `maxDenies` / `maxWriteDenies`, plus the dispatch-only `maxReads`; the role md spells the write scope `write` and the budgets `budgets.deny` / `budgets.writeDeny`. `worktree` is a sibling of `permissions` in a dispatch, never a field inside it; the role md also keeps `worktree` as a separate block. Those spellings are not interchangeable. `setup` and `output` in a dispatch are ignored with a warning; put `setup.preExec` and `output.deliverable` in the role md. `brief` and `handoff` are blocks, not policy: a namespace carrying only blocks is accepted without activating a policy, and `read_task_brief` is always allowed in a child.
+A dispatch's `extensionBindings` and the role md's `extend.permissions` block use the same fields under different spellings: the dispatch nests them under `permissions` and spells the write scope `writeScope`, the deny budgets `maxDenies` / `maxWriteDenies`, plus the dispatch-only `maxReads`; the role md spells the write scope `write` and the budgets `budgets.deny` / `budgets.writeDeny`. `worktree` is a sibling of `permissions` in a dispatch, never a field inside it; the role md also keeps `worktree` as a separate block. Those spellings are not interchangeable. `setup` and `output` in a dispatch are ignored with a warning; put `setup.preExec` and `output.deliverable` in the role md. `brief` and `handoff` are blocks, not policy: a namespace carrying only blocks is accepted without activating a policy (unknown keys are still refused first), and `read_task_brief` is always allowed in a child. `brief` names a task-brief file under the handoff root (`<agentDir>/pi-subagents-extend/handoffs`, `agentDir` being `PI_CODING_AGENT_DIR` or `~/.pi/agent`); `handoff.root` is injected by the parent's dispatch preflight for `subagent` / `subagent_workflow` (not `subagent_launch`) and stays a within-root path. Reports and briefs for one repo live under `repos/<repoKey>/` there — never in a checkout. See [Task briefs and reports](usage.md#task-briefs-and-reports-the-handoff-root).
 Without either, the extension does nothing: no scope, no refusals, no side effects.
 
 Wildcards: `**` matches any number of directory levels, `*` any characters within one level, `?`

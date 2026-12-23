@@ -29,7 +29,7 @@ configured, and `pi -e <source>` tries a source for one invocation.
 
 | Entry point | Channel | What is lost without it |
 | --- | --- | --- |
-| `src/index.ts` | ambient (a discovery directory or a settings entry) | the `subagent` tool wrapper: dispatch-payload narrowing, the bash/scope judge, the tool-face preflight, the worktree default |
+| `src/index.ts` | ambient (a discovery directory or a settings entry) | the `subagent` tool wrapper: dispatch-payload narrowing, the bash/scope judge, the tool-face preflight, the worktree default, the handoff-root injection and `[handoff]` report notes on dispatch results |
 | `src/main-context.ts` | ambient, main session only | `.pi/main-only.md` injection in the main session, marker stripping there |
 | `src/child-context.ts` | an agent's `subagentOnlyExtensions` only | marker stripping in that child |
 | `src/main-skills.ts` (part of `index.ts`) | ambient, main session only | the subagent-only skill filter on the prompt the parent sends |

@@ -10,7 +10,9 @@ list it replaced named test/policy.test.ts and friends for weeks after the suite
 | `test/wiring/extension.test.ts` | the extension's judgement through the handler, against a fake pi API |
 | `test/policy/policy.test.ts` | the policy layer's own units: merge semantics, payload parsing, globs |
 | `test/paths/paths.test.ts` | path judgement: the working tree versus the declared scope, quoted fragments, anchor ownership |
-| `test/role/role-phase3.test.ts` | the role-md layer's units: main-repo anchoring, deliverable links, the worktree/setup/output/policy blocks |
+| `test/role/role-phase3.test.ts` | the role-md layer's units: main-repo anchoring, handoff report placement, the worktree/setup/output/policy blocks |
+| `test/unit/handoff.unit.test.ts` | handoff path rules: the root and per-repo key, report and brief paths, canonical brief containment, blocks-only payloads |
+| `test/wiring/handoff.test.ts` | the same contract through the real handler: `read_task_brief` always allowed, parent `handoff` injection, the `[handoff]` result annotation |
 | `test/role/context.test.ts` | the marker stripping and `.pi/main-only.md` injection |
 | `test/mock-engine.test.ts` | the mock LLM itself — fixture routing, validation, interpolation — over plain HTTP, no pi process |
 | `test/mock-session.test.ts` | a real pi process, driven by a scripted mock model |
@@ -22,14 +24,18 @@ Case counts are deliberately not tabulated here: each suite prints its own, and 
 last line of every suite's output, so a suite that suddenly runs zero cases shows up in the log next to
 its name instead of in a table nobody re-measures.
 
-Four more real-session suites run standalone (from the package directory) and are not wired
+Five more real-session suites run standalone (from the package directory) and are not wired
 into `pnpm test`, whose runner skips every `e2e-*.test.ts`: `node test/sandbox/e2e-bash.test.ts`,
-`test/wiring/e2e-budgets.test.ts`, `test/role/e2e-role.test.ts` and `test/wiring/e2e-guards.test.ts`
-(`mise run test:e2e` runs all four). `e2e-bash` walks the bash sandbox's boundaries, where the
-verdict is what landed on disk; `e2e-budgets` (4) covers the `allowTools` gate and the two
-refusal budgets, one YAML fixture per case; `e2e-role` (3) drives a parent dispatch through the
-role-md layer — scope, deliverable, preExec; `e2e-guards` (4) covers the startup report, the
-tool-result annotations, the namespace-version warning and the zero-config control.
+`test/wiring/e2e-budgets.test.ts`, `test/wiring/e2e-guards.test.ts`, `test/wiring/e2e-handoff.test.ts`
+and `test/role/e2e-role.test.ts` (`mise run test:e2e` runs all five, by the `test/*/e2e-*.test.ts`
+glob). `e2e-bash` walks the bash sandbox's boundaries, where the verdict is what landed on disk;
+`e2e-budgets` covers the `allowTools` gate and the two refusal budgets, one YAML fixture per case;
+`e2e-role` drives a parent dispatch through the role-md layer — scope, deliverable, preExec;
+`e2e-handoff` is the handoff contract end to end: the child reads its brief with `read_task_brief`
+from the handoff root (a missing or out-of-root brief errors without leaking content), and a report
+lands under the handoff root even when the parent passes no bindings and the role is read-only;
+`e2e-guards` covers the startup report, the tool-result annotations, the namespace-version warning
+and the zero-config control.
 `test/e2e.test.ts` below is the manual real-model check and is deliberately outside `test` as well.
 `cargo test` in `packages/helper` covers the sandbox itself: the ABI check, the ruleset, the
 namespace decisions, the capability drop and process supervision.

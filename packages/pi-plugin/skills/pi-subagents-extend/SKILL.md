@@ -1,6 +1,6 @@
 ---
 name: pi-subagents-extend
-description: Use when a delegated pi-subagents subagent must stay inside a file and command scope, or when each code area needs its own role. Write the role once in its agent definition (`.pi/agents/<role>.md`, an `extend:` block) and dispatch with `agent`, `model`, `task` only. This skill answers the questions that decide whether that role actually bites - which file has to load the extension, which frontmatter fields to keep or delete, what the bash allow/deny lists match, what the sandbox stops on its own, and how to prove the role is in force. Every out-of-scope tool call is refused and the refusal names the file that decided it.
+description: Use when a delegated pi-subagents subagent must stay inside a file and command scope, or when each code area needs its own role. Write the role once in its agent definition (`.pi/agents/<role>.md`, an `extend:` block) and dispatch with `agent`, `model`, `task` only. This skill answers the questions that decide whether that role actually bites - which file has to load the extension, which frontmatter fields to keep or delete, what the bash allow/deny lists match, what the sandbox stops on its own, and how to prove the role is in force. Task briefs and reports live under the handoff root outside the repo — Step 2d names the dispatch `brief` block and `read_task_brief`, Step 2c the role's one deliverable file there. Every out-of-scope tool call is refused and the refusal names the file that decided it.
 ---
 
 # pi-subagents-extend: keep a subagent inside its task
@@ -77,10 +77,11 @@ extend:
         - rm -rf
   worktree:
     enabled: true
-  # The one file this role must produce. See Step 2c: it lands in the main
-  # checkout, so discarding the worktree does not discard the report.
+  # The one file this role must produce. See Step 2c: it is placed under the
+  # repo's handoff directory outside every checkout, so discarding the
+  # worktree does not discard the report.
   output:
-    deliverable: reports/<role>-report.md
+    deliverable: <role>-report.md
 ---
 
 <the role's body: what it owns, its boundaries, the gates it runs, what it must deliver>
@@ -142,28 +143,39 @@ and only an explicit `bash.network: false` turns it off.
 
 ## Step 2c: name the one file the child must produce
 
+## Step 2c: name the one file the child must produce
+
 A child dispatched with `worktree: true` works in a throwaway checkout. Anything it writes there is gone
 when the run ends, and a child has no way to put a file anywhere else — the write scope binds relative
-paths to the task tree. `extend.output.deliverable` is the way out: name one file, relative to the task
-tree, and this extension makes it a real file in the **main checkout**.
+paths to the task tree. `extend.output.deliverable` is the way out: name one file, relative, and this
+extension places it under the repo's handoff directory — in the user's agent directory, never in the
+repo, the worktree or the main checkout, and with no file or symlink created in any checkout:
 
 ```yaml
   output:
-    deliverable: reports/routing-review.md
+    deliverable: routing-review.md
 ```
+
+The handoff directory is per repository: `<agentDir>/pi-subagents-extend/handoffs/repos/<repoKey>/`,
+where `agentDir` is `PI_CODING_AGENT_DIR` or `~/.pi/agent` when that variable is unset, and `repoKey`
+is the sanitised basename of the main checkout root plus the first eight hex characters of the SHA-256
+of that root. A worktree child and the main checkout therefore land in the same directory. The report
+itself goes under `reports/<role>/` within it, so this example's file is
+`<repoHandoffRoot>/reports/<role>/routing-review.md`.
 
 What happens at session start:
 
-1. the main checkout is located from the child's cwd (worktree `commondir` → gitfile → `git worktree
-   list` → cwd, first hit wins);
-2. the parent directories of `<main>/reports/routing-review.md` are created there;
-3. `<childCwd>/reports/routing-review.md` becomes a symlink to that real file, so the child writes to the
-   short path it was told;
-4. the real file is added to the write grants as an absolute path — bash and the write tools can both fill
-   it — and the child's prompt says where it is:
-   it is given both paths in its prompt — the short one to write to, the absolute one the parent reads.
+1. the repo's handoff directory is located as above (the main checkout root is found from the child's
+   cwd: worktree `commondir` → gitfile → `git worktree list` → cwd, first hit wins);
+2. the parent directories of the report path are created there, and the report file is placed as an
+   empty file with `wx`;
+3. the real file is added to the write grants as an absolute path — the write tools and `bash` can
+   both fill it, and a `readOnly` child gets exactly this one writable file;
+4. the child's prompt states the one place to write, and nowhere else:
+   `Deliverable: write the report to \`<abs path>\`; the parent reads it there.` There is no short
+   path to write to in the worktree.
 
-Three things this is not. It is **one file, not its directory**: a write to `reports/other.md` is still
+Three things this is not. It is **one file, not its directory**: a write to a neighbouring file is still
 refused, which is the point of naming a file instead of widening the scope. It is **not a dispatch
 field**: `output` in `extensionBindings` is ignored with a warning, because the deliverable belongs to the
 role, not to one call. And it is **not for a coding role**: a child whose job is to change files delivers
@@ -174,6 +186,30 @@ The path is validated: absolute, `..`, or a drive letter is reported and dropped
 exists as a symlink or a directory, nothing is granted and the reason is reported, because a directory
 grant would open everything under it.
 
+## Step 2d: hand the child a task brief from the handoff root
+
+A task longer than its `task` string — acceptance criteria, investigation notes, a step list — belongs
+in a brief file, and the brief lives where the reports live: under the handoff root above, never in
+the repo. Write it under this repo's handoff directory (for example `briefs/<task>.md` there) and name
+it in the dispatch with the `brief` sibling block, next to `permissions`, never inside it:
+
+```json
+{ "pi-subagents-extend/1": { "brief": "repos/<repoKey>/briefs/fix-login.md", "permissions": { "scope": ["src/auth/**"] } } }
+```
+
+The path is relative to the handoff root, or absolute provided its real path stays inside that root; a
+missing, non-file or out-of-root brief is a visible error and no content leaks. The child reads it with
+`read_task_brief`, which takes no arguments and returns the configured file verbatim. That tool is
+always allowed in the child — it is judged before `denyTools`, `allowTools`, a stop and the probe
+boundary, so it never needs an `allowTools` entry — and reading it does not reset the denial counters:
+the brief is task input, not progress.
+
+The parent does not write the `handoff` block by hand. On a `subagent` or `subagent_workflow` dispatch
+(not the internal `subagent_launch`) this extension injects `handoff: { root }` naming this repo's
+handoff directory, and after the run it annotates the dispatch result with
+`[handoff] child report: <abs path>` — one line per role deliverable, deduplicated — or, when the call
+named no specific role, `[handoff] child reports directory: <repoHandoffRoot>/reports`. That is where
+the parent collects the report after the child's worktree is gone.
 ## Step 3: the permission block, field by field
 
 Everything lives under `extend.permissions`, except `worktree` which is a sibling of `permissions` inside `extend`.
@@ -263,6 +299,7 @@ Per file: add `extend.permissions`, delete `tools:`, switch `systemPromptMode` t
 | Two role mds are candidates / no role selected | two md bodies share their opening text, and the tag was not matched | make the bodies distinct, or keep `systemPromptMode: append` and no `tools:` |
 | Writes fail with `EACCES` | the path is outside the write scope, `bash.writablePaths` and the artefact directories, or the task has no write configuration at all | widen `writeScope` / the role's `write`, name `writablePaths`, or deliver a report instead |
 | A task hangs with nothing on stdout; stderr says `Will retry in 1m` | dependencies were never installed before the sandbox came up, so pnpm/npm decided to install them and the sandbox is offline (`bash.network: false`) | move the install into `setup.preExec` — [Step 2b](#step-2b-install-dependencies-in-setuppreexec) |
+| `read_task_brief` says no brief was configured, or cannot read it | the dispatch carried no `brief` block, or its path is missing / not a regular file / resolves outside the handoff root | put the brief under the handoff root and name it with the sibling `brief` block — [Step 2d](#step-2d-hand-the-child-a-task-brief-from-the-handoff-root) |
 
 ## Parent-side dispatch template
 
@@ -304,6 +341,8 @@ subagent(
 ```
 
 `extensionBindings` is a field of the dispatch's `options` object in pi-subagents 0.91 (older releases took it at the top level; this plugin reads both). On `subagent` and `subagent_workflow` it is the default payload for that call and its children; a `tasks` item, a `chain` step and a workflow script still cannot carry their own bindings, so a fan-out whose roles need different policies gets them from the role md.
+
+**A task brief** rides along as the `brief` sibling block (next to `permissions`, never inside it), naming a file under the handoff root; the child reads it with `read_task_brief`. The `handoff` block is not yours to write — the extension injects it on `subagent` / `subagent_workflow` dispatches. See [Step 2d](#step-2d-hand-the-child-a-task-brief-from-the-handoff-root).
 
 The dispatch spells the same fields differently from the role md: `writeScope` and `maxDenies` / `maxWriteDenies` instead of `write` and `budgets.deny` / `budgets.writeDeny`, and it nests them under `permissions`. Those spellings are not interchangeable. A field the dispatch names replaces the md's list (`allowTools`, `bash.allow`, `bash.writablePaths`); `bash.deny` and `denyTools` are unioned and no dispatch can narrow them; an explicit empty array in a dispatch empties that replaced column, while omitting it means no list at all.
 
