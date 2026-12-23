@@ -29,7 +29,7 @@ configured, and `pi -e <source>` tries a source for one invocation.
 
 | Entry point | Channel | What is lost without it |
 | --- | --- | --- |
-| `src/index.ts` | ambient (a discovery directory or a settings entry) | the `subagent` tool wrapper: dispatch-payload narrowing, the bash/scope judge, the tool-face preflight, the worktree default |
+| `src/index.ts` | ambient (a discovery directory or a settings entry) | the `subagent` tool wrapper: dispatch-payload narrowing, the bash/scope judge, the tool-face preflight, the worktree default, the handoff-root injection and `[handoff]` report notes on dispatch results |
 | `src/main-context.ts` | ambient, main session only | `.pi/main-only.md` injection in the main session, marker stripping there |
 | `src/child-context.ts` | an agent's `subagentOnlyExtensions` only | marker stripping in that child |
 | `src/main-skills.ts` (part of `index.ts`) | ambient, main session only | the subagent-only skill filter on the prompt the parent sends |
@@ -37,6 +37,8 @@ configured, and `pi -e <source>` tries a source for one invocation.
 A subagent's own confinement does **not** depend on the parent being loaded: the role md names
 `child-context.ts` by absolute path in `subagentOnlyExtensions`, so the child loads it whether or not
 the parent has this package. The parent-side features above are the ones that quietly do nothing.
+
+With a `machine`-placed child, pi-subagents 0.91 does not copy extension paths: the target machine loads the package from its own settings, and the role md's `subagentOnlyExtensions` must name it as a package source (`npm:<name>[@<version>]` etc.) rather than an absolute path; the machine's `packages` must load the same identity with no `extensions` filter and without `autoload: false` (a project entry with `autoload: false` and no `extensions` filter adds nothing, so the user entry stays in force and is accepted).
 
 ## Installing
 

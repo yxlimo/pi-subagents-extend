@@ -1,6 +1,6 @@
 {
   "name": "pi-subagents-extend",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Everything a pi session needs around subagents: scope what a delegated subagent may touch, and keep main-agent-only context out of child prompts",
   "type": "module",
   "license": "MIT",
@@ -50,7 +50,7 @@
     "eslint": "^9.39.4",
     "eslint-plugin-unicorn": "^79.0.0",
     "pi-hashline-edit-pro": "7.2.0",
-    "pi-subagents": "0.89.1",
+    "pi-subagents": "0.91.0",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.72.2"
   },

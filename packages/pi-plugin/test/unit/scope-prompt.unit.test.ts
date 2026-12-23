@@ -23,7 +23,7 @@ interface ScopeSummary {
   write: string[]
   bash?: ScopeBashSummary
   budgets: { deny: number; write: number }
-  deliverable?: { short: string; target: string }
+  deliverable?: { target: string }
 }
 
 const scopeModuleUrl = new URL("../../src/scope-prompt.ts", import.meta.url).href
@@ -56,7 +56,7 @@ const full: ScopeSummary = {
     writablePaths: ["/cache/pnpm", "/tmp/build"],
   },
   budgets: { deny: 3, write: 2 },
-  deliverable: { short: "notes/report.md", target: "/main/notes/report.md" },
+  deliverable: { target: "/main/notes/report.md" },
 }
 
 console.log("pi-subagents-extend scope prompt unit")
@@ -81,9 +81,9 @@ console.log("pi-subagents-extend scope prompt unit")
       "- Always refused: git push, git reset --hard",
       "- Also writable: /cache/pnpm, /tmp/build",
       "- Budgets: 3 refusals in a row stop the session; 2 for writes",
-      "- Deliverable: write it to `notes/report.md`; the parent reads it at `/main/notes/report.md`.",
+      "- Deliverable: write the report to `/main/notes/report.md`; the parent reads it there.",
     ].join("\n"),
-    "the summary carries the source, counts, budgets and both deliverable paths",
+    "the summary carries the source, counts, budgets and the absolute deliverable path",
   )
   ok("a full configuration produces the complete Confinement text")
 }
@@ -102,7 +102,7 @@ console.log("pi-subagents-extend scope prompt unit")
       "- Always refused: git push, git reset --hard",
       "- Also writable: /cache/pnpm, /tmp/build",
       "- Budgets: 3 refusals in a row stop the session; 2 for writes",
-      "- Deliverable: write it to `notes/report.md`; the parent reads it at `/main/notes/report.md`.",
+      "- Deliverable: write the report to `/main/notes/report.md`; the parent reads it there.",
     ].join("\n"),
     "an omitted scope is described, not silently turned into an empty one",
   )
@@ -120,7 +120,7 @@ console.log("pi-subagents-extend scope prompt unit")
       "- Write: dist/**",
       "- Bash: not available in this session",
       "- Budgets: 3 refusals in a row stop the session; 2 for writes",
-      "- Deliverable: write it to `notes/report.md`; the parent reads it at `/main/notes/report.md`.",
+      "- Deliverable: write the report to `/main/notes/report.md`; the parent reads it there.",
     ].join("\n"),
     "no bash means no Allowed commands / Always refused / Also writable lines",
   )

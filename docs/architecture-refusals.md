@@ -21,6 +21,7 @@ tool lists are configured; a non-path tool is restricted only when `allowTools` 
 | `structured_output` | allowed: a session-level tool that touches no files |
 | `contact_supervisor` / `intercom` | always allowed: asking the supervisor is the escalation channel |
 | anything else | filtered only by the optional tool lists: refused when `allowTools` is present and does not list it, and always refused when `denyTools` lists it; with neither list configured, non-path tools are unrestricted (executor-type and path tools are still judged first) |
+| `read_task_brief` | always allowed in a child session: judged before `denyTools`, `allowTools`, a stop and the probe boundary, because it only reads the one brief file the dispatch configured under the handoff root. It does not reset the denial counters either — the brief is task input, not progress. A missing or out-of-root brief is reported by the tool itself as an error, not charged as a refusal |
 
 The last rule is what makes the extension a boundary rather than a filter when tool lists are set: a tool added by some other extension is refused until someone names it in `allowTools` (and always refused if named in `denyTools`). With neither list configured there is no tool-name restriction, so non-path tools stay usable and every path/executor judge still applies.
 
@@ -152,9 +153,11 @@ falls outside it, which is the only defence against a symlink escaping the scope
 entry is compared by prefix against the target's real path instead, so it can name something outside
 the tree. That is deliberate rather than an exception to the rule — an absolute path is the parent
 naming a destination, and a subagent cannot construct one to escape with. It is how a read-only
-review is given exactly one file to write: `readOnly: true` together with
-`writeScope: [".pi/review-reports"]`, plus `write` in `allowTools`. Without an explicit
-`writeScope`, `readOnly` still means no writes at all.
+review is given exactly one file to write: `readOnly: true` together with an absolute entry naming
+that file in `writeScope`, plus `write` in `allowTools` — which is also how a role's deliverable
+report under the handoff root reaches a read-only child (the report path is added as one absolute
+grant). Without an explicit `writeScope` and without a deliverable, `readOnly` still means no
+writes at all.
 
 The repeating-command criterion means "the same thing repeated **without progress**", so a file edit
 clears its counts and cancels a warning already issued: a subagent that edits a file and re-runs the
@@ -238,7 +241,7 @@ granting more, so charging them against the budget would stop a task for the wro
 The budget is **consecutive**, which is what the refusal text and the README promise: any allowed
 working call resets both counters, so a subagent that tries a path, learns, and moves on is never
 stopped for a mistake it already corrected. The rescue channel is the exception — `contact_supervisor`
-and `structured_output` are always allowed, but they are a report, not progress, and counting them as
+and `structured_output` are always allowed, but they are a report, not progress — and `read_task_brief` is in the same position, always allowed but not progress either, since the brief is input. Counting any of them as
 progress would let a subagent alternate a probe with an escalation and sit at the warning level
 forever. A broken binding (unparseable `extensionBindings`, a `scope` that is missing or malformed)
 uses the default budgets rather than `0`: everything is refused, and the run has to stop after a few

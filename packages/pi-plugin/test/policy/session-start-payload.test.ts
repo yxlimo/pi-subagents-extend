@@ -69,7 +69,9 @@ import "../support.ts"
 }
 
 
-// 273. A malformed payload with no permissions does not honour its worktree.
+// 273. A blocks-only payload (worktree without permissions) is accepted as
+//    blocks with no config: the policy stays inactive, the block is honoured,
+//    and nothing is refused for the missing permissions object.
 {
   const empty = mkdtempSync(join(tmpdir(), "pi-subagents-extend-malformed-273-"))
   const h = await handler({
@@ -79,14 +81,15 @@ import "../support.ts"
   })
   const input: Record<string, unknown> = { agent: "ghost", task: "x" }
   const outcome = await h.call("subagent", input)
-  assert.equal(outcome?.block, true, "the malformed payload is refused")
-  const malformed = await h.call("read", { path: "x.ts" })
-  assert.equal(malformed?.block, true, "a path call is refused too")
-  assert.match(String(malformed?.reason), /permissions object/, "the missing permissions object is named")
-  assert.equal(input.worktree, undefined, "its worktree is not filled")
+  assert.equal(outcome, undefined, "a blocks-only payload is not refused")
+  assert.equal(input.worktree, true, "its worktree block is honoured")
+  const namespace = ((input.options as { extensionBindings?: Record<string, Record<string, unknown>> } | undefined)?.extensionBindings ?? {})["pi-subagents-extend/1"]
+  assert.equal((namespace?.handoff as { root?: unknown } | undefined)?.root !== undefined, true, "the handoff root is still injected beside the blocks")
+  const read = await h.call("read", { path: "x.ts" })
+  assert.equal(read, undefined, "no permissions means the policy stays inactive, so the read is unconstrained")
   h.restore()
   rmSync(empty, { recursive: true, force: true })
-  console.log("  ok   a payload without permissions does not get its worktree honoured")
+  console.log("  ok   a blocks-only worktree payload is accepted, honoured, and leaves the policy inactive")
 }
 
 

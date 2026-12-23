@@ -18,8 +18,8 @@
 //   PI_MOCK_KEEP=1 ...              保留临时工程，便于翻会话记录
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { piDriver } from "../hosts/pi.ts";
 import type { HostRun } from "../hosts/types.ts";
@@ -218,10 +218,8 @@ async function runDispatch(fixture: string, project: string): Promise<DispatchOu
 	const agentDir = makeAgentDir(mock.url);
 	let run: HostRun | undefined;
 	try {
-		// pi-subagents 激活工具默认是懒的；脚本化的父会话没有机会调 subagents_enable，改成预激活。
-		const configPath = join(agentDir, "extensions", "subagent", "config.json");
-		mkdirSync(dirname(configPath), { recursive: true });
-		if (!existsSync(configPath)) writeFileSync(configPath, JSON.stringify({ toolActivation: "eager" }));
+		// pi-subagents 0.91 declares its core subagent tools eagerly; the old
+		// `toolActivation: "eager"` config key is removed and fails to load.
 		run = await piDriver.run({
 			project,
 			mockUrl: mock.url,

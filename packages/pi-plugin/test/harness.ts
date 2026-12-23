@@ -28,6 +28,7 @@ import type {
   SandboxSpec,
   SessionContext,
   PromptOptions,
+  ToolSpec,
 } from "./types.ts"
 
 // The suites must not inherit the extension's own git-excludes injection. `sandbox/spec.ts` adds
@@ -50,7 +51,12 @@ const repo = join(here, "..")
 // create `$HOME/.rustup`, which the sandbox refuses because the package directory is not a
 // write grant. The redirect itself (and the probe-then-fallback for where it lands) lives once
 // in ./state-dir.ts; suites that spawn real sessions call it there too.
-redirectStateDir("run-", ".test-state-")
+const redirectedStateDir = redirectStateDir("run-", ".test-state-")
+// Reports and briefs live under the handoff root (PI_CODING_AGENT_DIR by
+// default) — point it at the same scratch tree so a suite never writes a
+// report into the developer's real ~/.pi/agent. Suites that pin the env
+// itself set and restore it explicitly.
+process.env.PI_CODING_AGENT_DIR = join(redirectedStateDir, "agent")
 
 // The sandbox helper is a Rust binary. Tests execute the cargo build output and
 // never the copy in `bin/`: that copy belongs to a loaded extension, so writing to
@@ -149,15 +155,16 @@ const wrapDispatchBindings = (raw: string | undefined): string | undefined => {
     if (!value || typeof value !== "object" || Array.isArray(value)) continue
     const ns = value as Record<string, unknown>
     if (Object.hasOwn(ns, "permissions")) continue
-    // 块级键（worktree/setup/output）在派单里与 permissions 平级，其余是策略字段。
-    const blockLevel = ["worktree", "setup", "output"]
+    // 块级键（worktree/setup/output/brief/handoff）在派单里与 permissions 平级，其余是策略字段。
+    const blockLevel = ["worktree", "setup", "output", "brief", "handoff"]
     const permissions: Record<string, unknown> = {}
     const rest: Record<string, unknown> = {}
     for (const [name, field] of Object.entries(ns)) {
       if (blockLevel.includes(name)) rest[name] = field
       else permissions[name] = field
     }
-    table[key] = { ...rest, permissions }
+    // 只有块键时不要凭空补一份空 permissions——那会把合法的块命名空间变成全拒。
+    table[key] = Object.keys(permissions).length > 0 ? { ...rest, permissions } : { ...rest }
     changed = true
   }
   return changed ? JSON.stringify(table) : raw
@@ -176,6 +183,7 @@ async function handler({ bindings, rawBindings, cwd = workdir, piTools, transcri
 
   const handlers: Record<string, EventHandler> = {}
   const commands: Record<string, CommandSpec> = {}
+  const tools: Record<string, ToolSpec> = {}
   const ui: string[] = []
   const api: FakeExtensionApi = {
     on(event, fn) {
@@ -183,6 +191,9 @@ async function handler({ bindings, rawBindings, cwd = workdir, piTools, transcri
     },
     registerCommand(name, spec) {
       commands[name] = spec
+    },
+    registerTool(spec) {
+      tools[spec.name] = spec
     },
   }
   if (piTools) api.getAllTools = () => piTools
@@ -244,6 +255,7 @@ async function handler({ bindings, rawBindings, cwd = workdir, piTools, transcri
     aborts,
     ui,
     commands,
+    tools,
     restore: () => {
       if (previous === undefined) delete process.env.PI_SUBAGENT_EXTENSION_BINDINGS
       else process.env.PI_SUBAGENT_EXTENSION_BINDINGS = previous
@@ -363,9 +375,11 @@ const childRun = async (opts: { cwd: string; home: string; systemPrompt: string;
   process.env.HOME = opts.home
   const handlers: Record<string, EventHandler> = {}
   const ui: string[] = []
+  const tools: Record<string, ToolSpec> = {}
   const api: FakeExtensionApi = {
     on(event, fn) { handlers[event] = fn },
     registerCommand() {},
+    registerTool(spec) { tools[spec.name] = spec },
   }
   ext.activate(api)
   const ctx: SessionContext = { cwd: opts.cwd, ui: { notify: (message) => ui.push(message) } }
@@ -391,6 +405,7 @@ const childRun = async (opts: { cwd: string; home: string; systemPrompt: string;
     call: async (tool: string, input?: Record<string, unknown>): Promise<Outcome> =>
       (await handlers.tool_call({ type: "tool_call", toolName: tool, input, toolCallId: "r1" }, ctx)) as Outcome,
     ui,
+    tools,
     restore: () => {
       if (prev.bindings === undefined) delete process.env.PI_SUBAGENT_EXTENSION_BINDINGS
       else process.env.PI_SUBAGENT_EXTENSION_BINDINGS = prev.bindings

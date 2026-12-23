@@ -144,7 +144,7 @@ function expandFileGlob(cwd: string, glob: string): string[] {
 	return found.sort();
 }
 
-/** Phase 3 output.deliverable: the real file in the main checkout, for write grants and refusals. */
+/** Phase 3 output.deliverable: the report file in the handoff root, for write grants and refusals. */
 let deliverableTargetPath: string | undefined;
 
 /**

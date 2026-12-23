@@ -1,4 +1,5 @@
-# 版本不匹配的派单载荷：extensionBindings 用了 /2 键，而这份构建只认 /1。
+# 版本不匹配的派单载荷：options.extensionBindings（0.91 schema 下在 options 里）
+# 用了 /2 键，而这份构建只认 /1。
 # 预期（读 src/index.ts 的 extractCallConfig 与 judgeToolCall 的版本检查）：
 #   - 父会话在 subagent tool_call 上被警告一次：载荷声明的是 /2，本构建支持 /1；
 #   - 子会话的 bindings 解析报错 → denyAll，范围内的读也被拒，拒因点名版本
@@ -22,11 +23,12 @@ sessions:
                   Read in-scope.txt; quote it verbatim as the answer.
                 async: false
                 worktree: false
-                extensionBindings:
-                  pi-subagents-extend/2:
-                    permissions:
-                      scope:
-                        - in-scope.txt
+                options:
+                  extensionBindings:
+                    pi-subagents-extend/2:
+                      permissions:
+                        scope:
+                          - in-scope.txt
       - reply:
           text: "Parent finished."
   - name: child

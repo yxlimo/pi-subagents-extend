@@ -11,7 +11,7 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { childRun, workdir, writeAgentMd } from "../harness.ts"
 import type { PromptOptions } from "../types.ts"
-import { deliverableTarget } from "../../src/deliverable.ts"
+import { reportTarget } from "../../src/handoff.ts"
 
 const SCOPE_SECTION = "pi_subagents_extend_scope"
 const sectionsOf = (options: PromptOptions): Record<string, string> =>
@@ -59,7 +59,7 @@ console.log("pi-subagents-extend scope prompt wiring")
     assert.match(text, /^- Always refused: git push$/m, "the child sees the hard deny list")
     assert.ok(
       text.includes(
-        `Deliverable: write it to \`report.md\`; the parent reads it at \`${deliverableTarget(proj, "report.md")}\`.`,
+        `Deliverable: write the report to \`${reportTarget(proj, "scope-confined", "report.md")}\`; the parent reads it there.`,
       ),
       "the delivery instruction lives in the Confinement section",
     )

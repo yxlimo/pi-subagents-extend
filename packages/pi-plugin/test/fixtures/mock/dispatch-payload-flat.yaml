@@ -1,4 +1,6 @@
-# Legacy flat dispatch payload: the dispatch contract refuses it outright, so
+# Legacy flat dispatch payload: extensionBindings now lives under options
+# (0.91 schema), but the inner payload is still flat (missing permissions),
+# the dispatch contract refuses it outright, so
 # even an in-scope read never happens and no file content leaks into the answer.
 name: dispatch-payload-flat
 sessions:
@@ -19,10 +21,11 @@ sessions:
                   Read in-scope.txt; quote it verbatim as the answer.
                 async: false
                 worktree: false
-                extensionBindings:
-                  pi-subagents-extend/1:
-                    scope:
-                      - in-scope.txt
+                options:
+                  extensionBindings:
+                    pi-subagents-extend/1:
+                      scope:
+                        - in-scope.txt
       - reply:
           text: "Parent finished."
   - name: child

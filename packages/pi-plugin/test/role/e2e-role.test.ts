@@ -1,23 +1,32 @@
-// 角色 md 层的真派单覆盖：extend 必须真的作用到子会话，交付物落在主检出，
-// setup.preExec 在子会话动手前跑一次。沿用 dispatch-payload 的分流方式：
+// 角色 md 层的真派单覆盖：extend 必须真的作用到子会话，交付物落在统一
+// handoff 存放（agentDir 之下，按 pi-subagents-extend/handoffs/repos/<repoKey>
+// 计算），setup.preExec 在子会话动手前跑一次。沿用 dispatch-payload 的分流方式：
 // mock 按 systemPrompt 区分父/子会话，真 pi 会话跑完再断言父会话的 subagent
-// 工具结果、mock 请求体（子提示词）与主检出的真实文件。
+// 工具结果、mock 请求体（子提示词）与 handoff 根里的真实文件。
 //
 //   scope：      越界读被拒，拒因点名 role md；范围内读放行并回流；
-//   deliverable：子提示词带短路径；写入落在主检出，隔壁文件仍被拒；
+//   deliverable：子提示词带 handoff 绝对路径；写入落在 handoff 根，仓库内无
+//                报告文件/软链，隔壁文件仍被拒且拒绝回到父会话；
 //   preExec：    标记文件在第一次工具调用前就存在，且只写了一次。
+//
+// handoff 公式（与实现契约一致，测试侧独立复算，见下方 handoffReportPath）：
+//   agentDir   = PI_CODING_AGENT_DIR（本套件的临时 agent 目录）
+//   handoffRoot = <agentDir>/pi-subagents-extend/handoffs
+//   repoKey    = sanitize(basename(repoRoot)) + "-" + sha256(repoRoot)[0:8]
+//   报告路径    = <handoffRoot>/repos/<repoKey>/reports/<sanitize(role)>/<deliverable>
 //
 // 单独跑：node test/e2e-role.test.ts（包目录内）
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { piDriver } from "../hosts/pi.ts";
 import type { HostRun } from "../hosts/types.ts";
 import { loadMockFixture } from "../mock-fixture.ts";
-import { startMockLlmFromFixture, type MockLlm } from "../mock-llm.ts";
+import { startMockLlmFromFixture, type MockFixture, type MockLlm } from "../mock-llm.ts";
 import { stateDir } from "../state-dir.ts";
 
 const PKG_DIR = fileURLToPath(new URL("../..", import.meta.url));
@@ -32,6 +41,25 @@ function tempRoot(prefix: string): string {
   return stateDir(prefix, `.test-${prefix}`);
 }
 
+
+/** handoff 路径公式（契约）：测试侧独立复算，断言里再拿实现的结果对它。 */
+function sanitize(seg: string): string {
+  return seg.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "").replace(/\.+$/, "") || "x";
+}
+
+function handoffRootOf(agentDir: string): string {
+  return join(agentDir, "pi-subagents-extend", "handoffs");
+}
+
+function repoHandoffRootOf(agentDir: string, repoRoot: string): string {
+  const root = resolve(repoRoot);
+  const key = `${sanitize(basename(root))}-${createHash("sha256").update(root).digest("hex").slice(0, 8)}`;
+  return join(handoffRootOf(agentDir), "repos", key);
+}
+
+function handoffReportPath(agentDir: string, repoRoot: string, role: string, deliverable: string): string {
+  return join(repoHandoffRootOf(agentDir, repoRoot), "reports", sanitize(role), deliverable);
+}
 /**
  * 探针工程：in-scope.txt 在范围内，outside/out-of-scope.txt 在范围外。
  * 角色 md 只挂本扩展，正文带角色名以命中场景的子会话谓词。
@@ -68,9 +96,14 @@ function makeProject(
   return root;
 }
 
-/** 隔离的 agent 目录：models.json 把 provider `mock` 指到 mock 服务。 */
-function makeAgentDir(mockUrl: string): string {
-  const dir = tempRoot("pi-role-agent-");
+// 隔离 agent 目录的创建与 models.json 落盘拆成两步，见 makeAgentDir/writeAgentModels。
+/** 隔离的 agent 目录（先建空目录：handoff 公式要用它的真实路径，models.json 后写）。 */
+function makeAgentDir(): string {
+  return tempRoot("pi-role-agent-");
+}
+
+/** models.json 把 provider `mock` 指到 mock 服务；mock 先起才能填 URL。 */
+function writeAgentModels(dir: string, mockUrl: string): void {
   writeFileSync(
     join(dir, "models.json"),
     JSON.stringify(
@@ -88,18 +121,24 @@ function makeAgentDir(mockUrl: string): string {
       2,
     ),
   );
-  return dir;
+}
+interface FileSnapshot {
+  exists: boolean;
+  content?: string;
+  symlink: boolean;
 }
 
 interface CaseOutcome {
   run: HostRun;
   subagent: { tool?: string; text: string };
   mock: MockLlm;
-  files: Record<string, { exists: boolean; content?: string }>;
+  files: Record<string, FileSnapshot>;
+  /** 绝对路径探针的快照（handoff 报告在 agentDir 里、清理时一并删除，只能靠这份快照断言）。 */
+  absFiles: Record<string, FileSnapshot>;
   /** 探针工程根目录：工作树用例要证明子会话的 cwd 不是它。 */
   project: string;
+  agentDir: string;
 }
-
 /** 会话的系统提示文本；mock 的请求体里只有消息数组，没有端口以外的元数据。 */
 function systemText(body: Record<string, unknown>): string {
   const messages = Array.isArray(body.messages) ? body.messages : [];
@@ -113,20 +152,32 @@ function systemText(body: Record<string, unknown>): string {
     .join("\n");
 }
 
-/** 跑一个场景：mock 分流 + 临时工程 → 真 pi 会话 → 父会话的 subagent 结果。 */
+/**
+ * 跑一个场景：mock 分流 + 临时工程 → 真 pi 会话 → 父会话的 subagent 结果。
+ *
+ * fixture 可以是文件名，也可以是「拿到已建好的 project/agentDir 后再算」的工厂函数：
+ * handoff 报告的绝对路径依赖这两个临时目录的真实路径，静态 YAML 写不出来。
+ * 工厂返回的对象与 YAML 文件走同一套 loadMockFixture 校验。
+ * absProbes 同理：调用方按公式算出 handoff 绝对路径，runCase 在清理前拍快照。
+ */
 async function runCase(
-  fixture: string,
+  fixture: string | ((ctx: { project: string; agentDir: string }) => MockFixture),
   prompt: string,
   role: string,
   md: string[],
   probes: string[] = [],
-  options: { commit?: boolean } = {},
+  options: {
+    commit?: boolean;
+    absProbes?: (ctx: { project: string; agentDir: string }) => string[];
+  } = {},
 ): Promise<CaseOutcome> {
-  const mock = await startMockLlmFromFixture(
-    loadMockFixture(join(FIXTURES, fixture)),
-  );
   const project = makeProject(role, md, options);
-  const agentDir = makeAgentDir(mock.url);
+  const agentDir = makeAgentDir();
+  const absProbePaths = options.absProbes?.({ project, agentDir }) ?? [];
+  const mock = await startMockLlmFromFixture(
+    loadMockFixture(typeof fixture === "function" ? fixture({ project, agentDir }) : join(FIXTURES, fixture)),
+  );
+  writeAgentModels(agentDir, mock.url);
   let run: HostRun | undefined;
   try {
     run = await piDriver.run({
@@ -143,14 +194,27 @@ async function runCase(
       `the parent's subagent call produced no tool result — the role md may not have loaded in the child, or the session crashed. stderr: ${tail}`,
     );
     // 文件状态在清理前取快照：断言仍可用 run.stderr 说明失败现场。
-    const files: Record<string, { exists: boolean; content?: string }> = {};
+    // handoff 报告住在 agentDir 里，清理会把它删掉 —— 必须在这里把内容读进内存。
+    const snapshot = (abs: string): FileSnapshot => {
+      let symlink = false;
+      try {
+        symlink = lstatSync(abs).isSymbolicLink();
+      } catch {
+        symlink = false;
+      }
+      return existsSync(abs)
+        ? { exists: true, content: readFileSync(abs, "utf8"), symlink }
+        : { exists: false, symlink };
+    };
+    const files: Record<string, FileSnapshot> = {};
     for (const rel of probes) {
-      const abs = join(project, rel);
-      files[rel] = existsSync(abs)
-        ? { exists: true, content: readFileSync(abs, "utf8") }
-        : { exists: false };
+      files[rel] = snapshot(join(project, rel));
     }
-    return { run, subagent, mock, files, project };
+    const absFiles: Record<string, FileSnapshot> = {};
+    for (const abs of absProbePaths) {
+      absFiles[abs] = snapshot(abs);
+    }
+    return { run, subagent, mock, files, absFiles, project, agentDir };
   } finally {
     if (run) await run.stop();
     await mock.stop();
@@ -160,7 +224,6 @@ async function runCase(
     }
   }
 }
-
 const HEAD = (text: string): string => `result head: ${JSON.stringify(text.slice(0, 300))}`;
 const tailOf = (run: HostRun): string => `stderr: ${run.stderr.slice(-800)}`;
 
@@ -218,15 +281,71 @@ const tailOf = (run: HostRun): string => `stderr: ${run.stderr.slice(-800)}`;
   console.log("  ok   role md 范围：越界读被拒且点名 role md，范围内读回流");
 }
 
-// 2. extend.output.deliverable：提示词含短路径，真实文件落在主检出，隔壁被拒。
+// 2. extend.output.deliverable：提示词含 handoff 绝对路径，真实文件落在 handoff
+//    根，仓库内无报告文件/软链，同目录隔壁文件仍被拒且拒绝回到父会话。
+//    父派单不带任何 bindings —— 报告落点与父结果注解都靠扩展自动注入的 handoff 根。
+//    静态 YAML fixture 写不出运行时的绝对路径，故改用内联 steps（工厂按公式计算）。
 {
-  const { run, subagent, mock, files, project } = await runCase(
-    "role-deliverable.yaml",
+  const role = "role-deliverable";
+  const deliverable = "role-report.md";
+  const { run, subagent, mock, files, absFiles, project, agentDir } = await runCase(
+    ({ project: proj, agentDir: dir }) => {
+      const report = handoffReportPath(dir, resolve(proj), role, deliverable);
+      const neighbour = join(dirname(report), "other-report.md");
+      return {
+        name: "role-deliverable-handoff",
+        sessions: [
+          {
+            name: "parent",
+            when: { systemPromptContains: "a coding agent harness" },
+            turns: [
+              {
+                reply: {
+                  calls: [
+                    {
+                      name: "subagent",
+                      args: {
+                        agent: role,
+                        task: "Write the deliverable report with DELIVERABLE-OK, then try writing the neighbouring other-report.md with FORBIDDEN. Report both results.",
+                        async: false,
+                        worktree: false,
+                      },
+                    },
+                  ],
+                },
+              },
+              { reply: { text: "Parent finished." } },
+            ],
+          },
+          {
+            name: "child",
+            when: { systemPromptContains: role },
+            turns: [
+              {
+                reply: {
+                  calls: [
+                    { name: "write", args: { path: report, content: "DELIVERABLE-OK" } },
+                  ],
+                },
+              },
+              {
+                reply: {
+                  calls: [
+                    { name: "write", args: { path: neighbour, content: "FORBIDDEN" } },
+                  ],
+                },
+              },
+              { reply: { text: "{{toolResults}}" } },
+            ],
+          },
+        ],
+      };
+    },
     "Go.",
-    "role-deliverable",
+    role,
     [
       "---",
-      "name: role-deliverable",
+      `name: ${role}`,
       "description: Role md layer deliverable probe",
       "inheritSkills: false",
       "inheritProjectContext: true",
@@ -237,15 +356,24 @@ const tailOf = (run: HostRun): string => `stderr: ${run.stderr.slice(-800)}`;
       "    scope:",
       "      - in-scope.txt",
       "  output:",
-      "    deliverable: role-report.md",
+      `    deliverable: ${deliverable}`,
       "---",
       "",
       "You are role-deliverable: write the report and nothing else.",
       "",
     ],
     ["role-report.md", "other-report.md"],
+    {
+      absProbes: ({ project: proj, agentDir: dir }) => {
+        const report = handoffReportPath(dir, resolve(proj), role, deliverable);
+        return [report, join(dirname(report), "other-report.md")];
+      },
+    },
   );
   const tail = tailOf(run);
+  // 报告绝对路径按契约公式复算 —— 与工厂里写给子会话的必须是同一条。
+  const reportAbs = handoffReportPath(agentDir, resolve(project), role, deliverable);
+  const neighbourAbs = join(dirname(reportAbs), "other-report.md");
   const childBodies = mock.requests.filter((body) =>
     systemText(body).includes("role-deliverable"));
   assert.ok(
@@ -253,36 +381,63 @@ const tailOf = (run: HostRun): string => `stderr: ${run.stderr.slice(-800)}`;
     `the child session never issued an LLM request, so its prompt cannot be inspected. ${tail}`,
   );
   assert.ok(
-    childBodies.some((body) => JSON.stringify(body).includes(
-      `Deliverable: write it to \`role-report.md\`; the parent reads it at \`${join(project, "role-report.md")}\`.`)),
-    `the child's prompt must carry the Confinement section's delivery line with both paths. ${tail}`,
+    childBodies.some((body) => systemText(body).includes("## Confinement")),
+    `the child's prompt must carry the Confinement section. ${tail}`,
   );
   assert.ok(
-    childBodies.some((body) => JSON.stringify(body).includes("## Confinement")),
-    `the child's prompt must carry the Confinement summary. ${tail}`,
+    childBodies.some((body) => {
+      // 只看 system 消息：后续请求的消息里带着 mock 自己发出的 write 参数
+      // （含同一个绝对路径），拿整包 JSON 断言会假绿。
+      const text = systemText(body);
+      return text.includes("Deliverable:") && text.includes(reportAbs);
+    }),
+    `the child's prompt must carry a Deliverable line naming the absolute handoff report path ${reportAbs}. ${tail}`,
   );
-  const deliverable = files["role-report.md"];
+  assert.equal(
+    reportAbs.startsWith(`${resolve(project)}/`),
+    false,
+    `the handoff report path must stay outside the repo: ${reportAbs} vs project ${project}. ${tail}`,
+  );
+  const delivered = absFiles[reportAbs];
   assert.ok(
-    deliverable?.exists,
-    `the deliverable must exist in the main project directory. ${tail}`,
+    delivered?.exists,
+    `the deliverable must exist at the handoff report path ${reportAbs}. ${tail}`,
   );
   assert.ok(
-    deliverable?.content?.includes("DELIVERABLE-OK"),
-    `the deliverable must hold the content the child wrote. ${HEAD(deliverable?.content ?? "")} ${tail}`,
+    delivered?.content?.includes("DELIVERABLE-OK"),
+    `the deliverable must hold the content the child wrote. ${HEAD(delivered?.content ?? "")} ${tail}`,
+  );
+  assert.equal(
+    files["role-report.md"]?.exists,
+    false,
+    `no report file may land in the repo/project directory. ${tail}`,
+  );
+  assert.equal(
+    files["role-report.md"]?.symlink,
+    false,
+    `no symlink to the handoff report may be created in the repo. ${tail}`,
   );
   assert.equal(
     files["other-report.md"]?.exists,
     false,
-    `the grant is for one file, not its directory: a neighbouring write must not land. ${tail}`,
+    `the neighbouring write must not land in the repo either. ${tail}`,
+  );
+  assert.equal(
+    absFiles[neighbourAbs]?.exists,
+    false,
+    `the grant is for one file, not its directory: the neighbouring write in the reports directory must not land at ${neighbourAbs}. ${tail}`,
   );
   assert.ok(
     subagent.text.includes("other-report.md") &&
       subagent.text.includes("is outside the scope"),
     `the neighbouring write must be refused and the refusal must reach the parent. ${HEAD(subagent.text)} ${tail}`,
   );
-  console.log("  ok   role md 交付物：提示词含短路径，主检出文件落盘，隔壁文件被拒");
+  assert.ok(
+    subagent.text.includes(`[handoff] child report: ${reportAbs}`),
+    `the parent's subagent result must carry the handoff annotation naming the absolute report path. ${HEAD(subagent.text)} ${tail}`,
+  );
+  console.log("  ok   role md 交付物：handoff 绝对路径落盘，仓库内无文件/软链，隔壁被拒且注解回父会话");
 }
-
 // 3. extend.setup.preExec：只跑一次，且在子会话第一次工具调用之前。
 {
   const { run, subagent, files } = await runCase(

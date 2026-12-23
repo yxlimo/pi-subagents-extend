@@ -13,8 +13,8 @@ import { childRun } from "../harness.ts";
 const here = new URL(".", import.meta.url);
 const src = (name: string): string => pathToFileURL(join(here.pathname, "..", "..", "src", name)).href;
 
-const { deliverableTarget } =
-  (await import(src("deliverable.ts"))) as typeof import("../../src/deliverable.ts");
+const { reportTarget } =
+  (await import(src("handoff.ts"))) as typeof import("../../src/handoff.ts");
 const { wireDeliverable, sandboxWritableDirs, wireWorktree, wirePreExec, nodeModulesWriteHint } =
   (await import(src("index.ts"))) as typeof import("../../src/index.ts");
 
@@ -50,37 +50,41 @@ function repoWithWorktree(dir: string): { main: string; worktree: string } {
 
 console.log("pi-subagents-extend role phase 3a wiring");
 
-// 16. deliverable in the main checkout still gets the file grant even though no link is needed.
+// 16. A plain-directory child gets its report file under the handoff root,
+//     granted to the policy, with nothing created in the repo.
 {
   const dir = temp("wire-same");
   try {
     mkdirSync(dir, { recursive: true });
     const policy = { absoluteWrite: [] as string[] };
     const warnings: string[] = [];
-    const result = wireDeliverable(dir, { output: { deliverable: "notes/out.md" } }, policy, (m) => warnings.push(m));
-    const target = deliverableTarget(dir, "notes/out.md");
-    assert.equal(result.link?.action, "none");
+    const result = wireDeliverable(dir, { output: { deliverable: "notes/out.md" } }, policy, (m) => warnings.push(m), { role: "wire-same" });
+    const target = reportTarget(dir, "wire-same", "notes/out.md");
     assert.equal(result.target, target);
-    assert.ok(policy.absoluteWrite.includes(target), "the real file is granted even with no link");
+    assert.ok(policy.absoluteWrite.includes(target), "the handoff report file is granted");
+    assert.equal(existsSync(target), true, "the empty report file exists under the handoff root");
+    assert.equal(existsSync(join(dir, "notes", "out.md")), false, "nothing is created in the repo");
     assert.deepEqual(warnings, []);
-    assert.equal(result.deliverable, "notes/out.md", "the short path comes back for the scope section");
-    ok("phase 3 wiring: same-directory deliverable is granted and the short path is returned");
+    assert.equal(result.deliverable, target, "the absolute handoff path comes back for the scope section");
+    ok("phase 3 wiring: same-directory deliverable is granted under the handoff root and the short path is returned");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-// 17. A linked worktree gets a symlink to the main file; only the file, never its parent, is writable.
+// 17. A linked worktree child gets its report under the handoff root; no
+//     symlink is created in the worktree, and only the file — never its
+//     parent directory — is writable.
 {
   const dir = temp("wire-worktree");
   try {
     const { main, worktree } = repoWithWorktree(dir);
     const policy = { absoluteWrite: [] as string[] };
-    const result = wireDeliverable(worktree, { output: { deliverable: "notes/out.md" } }, policy, () => {});
-    const target = deliverableTarget(main, "notes/out.md");
-    assert.equal(result.link?.action, "created");
-    assert.equal(result.link?.linkPath, join(worktree, "notes", "out.md"));
-    assert.equal(readlinkSync(result.link!.linkPath), target);
+    const result = wireDeliverable(worktree, { output: { deliverable: "notes/out.md" } }, policy, () => {}, { role: "wire-worktree" });
+    const target = reportTarget(worktree, "wire-worktree", "notes/out.md");
+    assert.equal(result.target, target);
+    assert.equal(existsSync(join(worktree, "notes", "out.md")), false, "no link is created in the worktree");
+    assert.equal(existsSync(join(main, "notes", "out.md")), false, "and none in the main checkout either");
     assert.ok(policy.absoluteWrite.includes(target));
     assert.ok(!policy.absoluteWrite.includes(dirname(target)), "the parent directory is not a write grant");
     const writable = sandboxWritableDirs(
@@ -90,28 +94,28 @@ console.log("pi-subagents-extend role phase 3a wiring");
     );
     assert.ok(writable.includes(target), "bash can write the deliverable file");
     assert.ok(!writable.includes(dirname(target)), "bash cannot write the parent directory");
-    assert.equal(result.deliverable, "notes/out.md", "the short path comes back for the scope section");
-    ok("phase 3 wiring: worktree symlink points at the main file; only the file is granted");
+    assert.equal(result.deliverable, target, "the absolute handoff path comes back for the scope section");
+    ok("phase 3 wiring: worktree child report lives under the handoff root; only the file is granted");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-
 // 18. readOnly never suppresses the single deliverable grant.
 {
   const dir = temp("wire-readonly");
   try {
     mkdirSync(dir, { recursive: true });
     const policy = { readOnly: true, absoluteWrite: [] as string[] };
-    wireDeliverable(dir, { output: { deliverable: "report.md" } }, policy, () => {});
-    assert.deepEqual(policy.absoluteWrite, [deliverableTarget(dir, "report.md")]);
+    wireDeliverable(dir, { output: { deliverable: "report.md" } }, policy, () => {}, { role: "wire-readonly" });
+    assert.deepEqual(policy.absoluteWrite, [reportTarget(dir, "wire-readonly", "report.md")]);
     ok("phase 3 wiring: readOnly still grants exactly the deliverable file");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-// 19. A file cannot anchor a main repo: no link, no grant, and the warning names what was tried.
+// 19. A file as cwd cannot anchor a repo, but the handoff root does not need
+//     one: the report is still wired under the root keyed by that path.
 {
   const dir = temp("wire-no-anchor");
   try {
@@ -120,11 +124,12 @@ console.log("pi-subagents-extend role phase 3a wiring");
     writeFileSync(file, "seed\n");
     const policy = { absoluteWrite: [] as string[] };
     const warnings: string[] = [];
-    const result = wireDeliverable(file, { output: { deliverable: "out.md" } }, policy, (m) => warnings.push(m));
-    assert.equal(result.link, undefined);
-    assert.deepEqual(policy.absoluteWrite, []);
-    assert.ok(warnings.some((m) => m.includes(file) && m.includes("not a directory")), warnings.join("\n"));
-    ok("phase 3 wiring: a file cwd reports the tried anchor and grants nothing");
+    const result = wireDeliverable(file, { output: { deliverable: "out.md" } }, policy, (m) => warnings.push(m), { role: "wire-no-anchor" });
+    const target = reportTarget(file, "wire-no-anchor", "out.md");
+    assert.equal(result.target, target);
+    assert.deepEqual(policy.absoluteWrite, [target]);
+    assert.deepEqual(warnings, []);
+    ok("phase 3 wiring: a file cwd still gets its handoff report grant");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -232,12 +237,12 @@ console.log("pi-subagents-extend role phase 3a wiring");
   try {
     mkdirSync(dir, { recursive: true });
     mkdirSync(join(dir, "src"), { recursive: true });
-    const target = deliverableTarget(dir, "dist");
+    const target = reportTarget(dir, "wire-directory", "dist");
     mkdirSync(target, { recursive: true });
     writeFileSync(join(target, "keep.txt"), "keep\n");
     const policy = { writeGlobs: ["src"], absoluteWrite: [] as string[] };
     const warnings: string[] = [];
-    const result = wireDeliverable(dir, { output: { deliverable: "dist" } }, policy, (m) => warnings.push(m));
+    const result = wireDeliverable(dir, { output: { deliverable: "dist" } }, policy, (m) => warnings.push(m), { role: "wire-directory" });
     assert.deepEqual(policy.absoluteWrite, [], "a directory gets no write grant");
     assert.equal(result.deliverable, undefined, "a refused deliverable is not announced to the child");
     const writable = sandboxWritableDirs(
@@ -262,24 +267,25 @@ console.log("pi-subagents-extend role phase 3a wiring");
   try {
     mkdirSync(dir, { recursive: true });
     mkdirSync(outside, { recursive: true });
-    const dangling = deliverableTarget(dir, "leak.txt");
+    const dangling = reportTarget(dir, "wire-symlink", "leak.txt");
+    mkdirSync(dirname(dangling), { recursive: true });
     const outsideFile = join(outside, "secret.txt");
     symlinkSync(outsideFile, dangling, "file");
     const policy = { absoluteWrite: [] as string[] };
     const warnings: string[] = [];
-    wireDeliverable(dir, { output: { deliverable: "leak.txt" } }, policy, (m) => warnings.push(m));
+    wireDeliverable(dir, { output: { deliverable: "leak.txt" } }, policy, (m) => warnings.push(m), { role: "wire-symlink" });
     assert.deepEqual(policy.absoluteWrite, [], "a link gets no write grant");
     assert.equal(existsSync(outsideFile), false, "the outside file was not created");
     assert.equal(lstatSync(dangling).isSymbolicLink(), true, "the link is left untouched");
     assert.ok(warnings.some((m) => m.includes(dangling) && m.includes("not a regular file")), warnings.join("\n"));
 
     // An existing outside file must also keep its bytes.
-    const present = deliverableTarget(dir, "leak2.txt");
+    const present = reportTarget(dir, "wire-symlink", "leak2.txt");
     const existing = join(outside, "existing.txt");
     writeFileSync(existing, "original\n");
     symlinkSync(existing, present, "file");
     const policy2 = { absoluteWrite: [] as string[] };
-    wireDeliverable(dir, { output: { deliverable: "leak2.txt" } }, policy2, () => {});
+    wireDeliverable(dir, { output: { deliverable: "leak2.txt" } }, policy2, () => {}, { role: "wire-symlink" });
     assert.deepEqual(policy2.absoluteWrite, [], "a link to an existing file gets no grant");
     assert.equal(readFileSync(existing, "utf8"), "original\n", "the outside file was not modified");
     ok("phase 3 wiring: a linked deliverable is refused and the outside file is untouched");
@@ -289,7 +295,8 @@ console.log("pi-subagents-extend role phase 3a wiring");
   }
 }
 
-// 27 (case A / P0). A symlinked parent inside the main checkout must not move the grant — or the file — outside it.
+// 27 (case A / P0). A symlinked parent inside the repo cannot redirect the
+//    report: it no longer lives anywhere near the repo.
 {
   const dir = temp("wire-parent-symlink");
   const outside = temp("wire-parent-outside");
@@ -298,43 +305,44 @@ console.log("pi-subagents-extend role phase 3a wiring");
     mkdirSync(outside, { recursive: true });
     symlinkSync(outside, join(dir, ".pi"), "dir");
     const deliverable = ".pi/reports/review.md";
-    const requested = deliverableTarget(dir, deliverable);
+    const requested = reportTarget(dir, "wire-parent-symlink", deliverable);
     const resolved = join(realpathSync(outside), "reports", "review.md");
     const policy = { absoluteWrite: [] as string[] };
     const warnings: string[] = [];
-    const result = wireDeliverable(dir, { output: { deliverable } }, policy, (m) => warnings.push(m));
-    assert.deepEqual(policy.absoluteWrite, [], "a parent symlink must not grant an outside file");
-    assert.equal(result.deliverable, undefined, "a refused deliverable is not announced to the child");
+    const result = wireDeliverable(dir, { output: { deliverable } }, policy, (m) => warnings.push(m), { role: "wire-parent-symlink" });
+    assert.deepEqual(policy.absoluteWrite, [requested], "the handoff-root file keeps its grant");
+    assert.equal(result.deliverable, requested, "the deliverable is announced by its absolute handoff path");
     assert.equal(existsSync(resolved), false, "the outside file was never created");
     assert.equal(result.target, requested);
-    assert.ok(warnings.some((m) => m.includes(deliverable) && m.includes(resolved)), warnings.join("\n"));
-    ok("phase 3 wiring: a symlinked parent is refused before creating the outside file");
+    assert.deepEqual(warnings, []);
+    ok("phase 3 wiring: a symlinked repo parent cannot redirect the handoff report");
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });
   }
 }
-
-// 28 (case B). A legitimate deliverable inside the main checkout keeps its grant even when cwd is a worktree.
+// 28 (case B). A worktree child and a main-checkout child of the same repo
+//    land on the same handoff report path.
 {
   const dir = temp("wire-boundary-main");
   try {
     const { main, worktree } = repoWithWorktree(dir);
     const deliverable = "reports/review.md";
-    const target = deliverableTarget(main, deliverable);
+    const target = reportTarget(worktree, "wire-boundary", deliverable);
+    assert.equal(reportTarget(main, "wire-boundary", deliverable), target, "both checkouts key to the same repo root");
     const policy = { absoluteWrite: [] as string[] };
     const warnings: string[] = [];
-    const result = wireDeliverable(worktree, { output: { deliverable } }, policy, (m) => warnings.push(m));
-    assert.deepEqual(policy.absoluteWrite, [target], "the main-checkout file keeps its grant");
+    const result = wireDeliverable(worktree, { output: { deliverable } }, policy, (m) => warnings.push(m), { role: "wire-boundary" });
+    assert.deepEqual(policy.absoluteWrite, [target], "the handoff file keeps its grant");
     assert.equal(result.target, target);
-    assert.ok(existsSync(target), "the deliverable file was created in the main checkout");
-    assert.ok(!warnings.some((m) => m.includes("outside the main checkout")), warnings.join("\n"));
-    ok("phase 3 wiring: a legitimate main-checkout deliverable is not refused by the boundary check");
+    assert.ok(existsSync(target), "the deliverable file was created under the handoff root");
+    assert.equal(existsSync(join(main, "reports", "review.md")), false, "nothing lands in the main checkout");
+    assert.deepEqual(warnings, []);
+    ok("phase 3 wiring: main and worktree children share one handoff report path");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-
 
 // 29 (P2-1). The preExec timeout must not hold the event loop open: a ref'd 600s timer
 // would keep a session alive for ten minutes if it ended while preExec still ran.
@@ -387,10 +395,10 @@ console.log("pi-subagents-extend role phase 3a wiring");
         assert.match(key, /^[A-Za-z][A-Za-z0-9_]*$/, "pi rejects section names containing ':' or '-'");
       }
       const section = (options.sections as unknown as Record<string, string> | undefined)?.pi_subagents_extend_scope ?? "";
-      assert.ok(section.includes("`notes/out.md`"), "the short deliverable path is named");
-      const target = deliverableTarget(proj, "notes/out.md");
-      assert.ok(section.includes(`the parent reads it at \`${target}\`.`), "the absolute target is named");
-      ok("phase 3 wiring: scope section has a pi-valid name and names both the short path and absolute target");
+      assert.ok(!section.includes("`notes/out.md`"), "the short deliverable path is not where the report goes");
+      const target = reportTarget(proj, "section-name", "notes/out.md");
+      assert.ok(section.includes(`Deliverable: write the report to \`${target}\`; the parent reads it there.`), "the absolute target is named");
+      ok("phase 3 wiring: scope section has a pi-valid name and names the absolute handoff target");
     } finally {
       run.restore();
     }

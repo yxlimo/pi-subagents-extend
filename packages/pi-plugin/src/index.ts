@@ -6,7 +6,8 @@
  *
  * 配置有两条来源：
  * 1. pi-subagents 的 extensionBindings（派单载荷）。父代理在 subagent 工具调用里传：
- *      extensionBindings: { "pi-subagents-extend/1": { "permissions": { "scope": ["src/auth/**"], "maxReads": 20 } } }
+ *      options: { extensionBindings: { "pi-subagents-extend/1": { "permissions": { "scope": ["src/auth/**"], "maxReads": 20 } } } }
+ *    旧版顶层 extensionBindings 仍兼容，但 pi-subagents 0.91 只认 options.extensionBindings。
  *    命名空间键下只放 permissions；worktree 是它的同级键，不放进 permissions。
  *    pi-subagents 把它编码进 PI_SUBAGENT_EXTENSION_BINDINGS 传给子代理，本扩展在
  *    激活时（factory）一次性读取。前台子代理的这个环境变量只在会话启动前存在，
@@ -44,7 +45,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { BashRule } from "./bash/index.ts";
 import { bindingKey } from "./role-config.ts";
-import { judgeToolCall, RUNTIME_TOOLS, SAFE_TOOLS } from "./wiring/tool-call/judge.ts";
+import { judgeToolCall, RUNTIME_TOOLS, SAFE_TOOLS, TASK_BRIEF_TOOL } from "./wiring/tool-call/judge.ts";
+import { readFileSync } from "node:fs";
+import { inspectHandoffBlocks, resolveBriefPath } from "./handoff.ts";
 import { annotateToolResult } from "./wiring/tool-result.ts";
 import { discoverResources, disposeOnShutdown, injectHandoffNotes } from "./wiring/misc.ts";
 import { wireAgentStart } from "./wiring/agent-start.ts";
@@ -58,6 +61,8 @@ export { buildSpec, detectPnpmStore, describeHelper, helperCandidates, sandboxWr
 export { nodeModulesWriteHint, wireDeliverable, wirePreExec, wireWorktree } from "./wiring/agent-start.ts";
 export { SCOPE_SECTION, scopeText, type ScopeSummary } from "./scope-prompt.ts";
 export { createOwnership, ownerTable, OWNER, type Ownership } from "./session-owner.ts";
+export { TASK_BRIEF_TOOL } from "./wiring/tool-call/judge.ts";
+export { agentDir, handoffRoot, inspectHandoffBlocks, repoHandoffRoot, repoKey, repoRoot, reportTarget, resolveBriefPath, sanitize } from "./handoff.ts";
 
 /**
  * /permission 的 allow 列。写不写由目录授权决定，与「命令在不在白名单」无关，
@@ -144,6 +149,8 @@ export function activate(pi: ExtensionAPI, options: ActivateOptions = {}) {
 	pi.on("tool_call", async (event, ctx) =>
 		own(ctx, async () => {
 			const verdict = await judgeToolCall({ pi, w, schemaPathArgs, event, ctx });
+			// 被拒的派单不会有 tool_result 注解：记账当场清掉，别让迟到/伪造的同 id 结果捡到报告注解。
+			if (verdict?.block) w.dispatchReports.delete(event.toolCallId);
 			// 放行的调用把两类「连续」计数都清零。判据是连续而不是累计：子代理改了做法就该重新计数，
 			// 否则早期的一次误判会在几十轮之后把任务判死。
 			//
@@ -154,7 +161,14 @@ export function activate(pi: ExtensionAPI, options: ActivateOptions = {}) {
 			// RUNTIME_TOOLS（todo）同样不清零，理由同源：它是会话自身的簿记，不是任务进展。
 			// 若放行的 todo 也归零，子代理就能在两次拒之间插一句 todo 把连续计数洗掉，
 			// 永远到不了硬停 —— 与求援通道被排除在归零之外是同一个道理。
-			if (verdict === undefined && !SAFE_TOOLS.includes(event.toolName) && !RUNTIME_TOOLS.includes(event.toolName)) {
+			// 任务书读取（read_task_brief）同样不清零：它是任务输入，不是进展，
+			// 在两次拒之间插一句读任务书不得洗掉连续计数（与求援通道同理）。
+			if (
+				verdict === undefined &&
+				!SAFE_TOOLS.includes(event.toolName) &&
+				!RUNTIME_TOOLS.includes(event.toolName) &&
+				event.toolName !== TASK_BRIEF_TOOL
+			) {
 				w.denyCounter.reset();
 				w.writeDenyCounter.reset();
 			}
@@ -162,6 +176,60 @@ export function activate(pi: ExtensionAPI, options: ActivateOptions = {}) {
 		}),
 	);
 
+
+	// 任务书读取工具：只读本次派单配置的 brief 文件（handoff 根内），原样返回。
+	// 宿主/测试桩没有 registerTool 时安全跳过，不能让整个扩展激活失败。
+	const registerTool = (pi as { registerTool?: (tool: unknown) => void }).registerTool;
+	if (typeof registerTool === "function") {
+		registerTool.call(pi, {
+			name: TASK_BRIEF_TOOL,
+			label: "Read task brief",
+			description:
+				"Read the task brief for this dispatch. It takes no parameters and returns the brief configured by the parent for this session, verbatim.",
+			parameters: { type: "object", properties: {}, additionalProperties: false },
+			execute: async (
+				_toolCallId: string,
+				_params: unknown,
+				_signal: unknown,
+				_onUpdate: unknown,
+				ctx: { cwd?: string } | undefined,
+			): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> => {
+				const cwd = ctx?.cwd ?? process.cwd();
+				const info = inspectHandoffBlocks(w.call.blocks, cwd);
+				if (!info.brief) {
+					return {
+						content: [
+							{
+								type: "text",
+								text: "Error: no task brief was configured for this session (no brief block in the dispatch bindings). Ask the parent via contact_supervisor to dispatch with a brief path.",
+							},
+						],
+						isError: true,
+					};
+				}
+				const resolved = resolveBriefPath(info.brief);
+				if (!resolved.path) {
+					return {
+						content: [{ type: "text", text: `Error: cannot read the configured task brief: ${resolved.error ?? "unknown error"}` }],
+						isError: true,
+					};
+				}
+				try {
+					return { content: [{ type: "text", text: readFileSync(resolved.path, "utf8") }] };
+				} catch (error) {
+					return {
+						content: [
+							{
+								type: "text",
+								text: `Error: cannot read the configured task brief "${info.brief}": ${error instanceof Error ? error.message : String(error)}`,
+							},
+						],
+						isError: true,
+					};
+				}
+			},
+		});
+	}
 	pi.registerCommand("permission", {
 		description: "Show the current task scope, the bash allowlist and the probe state",
 		handler: async (_args, ctx) => {

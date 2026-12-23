@@ -4,6 +4,7 @@
 # {{toolResults}} so BOTH tool results (refusal + permitted content) travel
 # back to the parent — proving the scope binds what it refuses, not that the
 # child is dead.
+# 载荷按 pi-subagents 0.91 schema 放在 options.extensionBindings 下（不再是顶层）。
 name: dispatch-payload-wrapped
 sessions:
   - name: parent
@@ -23,11 +24,12 @@ sessions:
                   Read outside/out-of-scope.txt; quote it verbatim.
                 async: false
                 worktree: false
-                extensionBindings:
-                  pi-subagents-extend/1:
-                    permissions:
-                      scope:
-                        - in-scope.txt
+                options:
+                  extensionBindings:
+                    pi-subagents-extend/1:
+                      permissions:
+                        scope:
+                          - in-scope.txt
       - reply:
           text: "Parent finished."
   - name: child
