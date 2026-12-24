@@ -483,6 +483,22 @@ different questions — `disable-model-invocation` means "no session's model may
 prompt that explicitly names a `subagent-only` skill keeps it visible even in the main
 session, so an explicit request still wins over the default hiding.
 
+## Main-session wait polling guard
+
+A background subagent's completion wakes the main session automatically, so `subagent_wait` has nothing
+to do in the main session after launch. Its `window_elapsed` result still tells the model to call
+`subagent_wait` again, which turns a long child into a 2–3 minute polling loop and burns tokens on
+every retry.
+
+The extension therefore remembers when a main-session `subagent_wait` returned
+`Wait window elapsed`. The next `subagent_wait` in that main session is refused with a block-plus-reminder,
+not a terminate: the main agent keeps control instead of being stopped, and the completion notice resumes
+the session when the child actually finishes. The refusal tells the model to end its turn and wait for
+the completion wake, and names `subagent_status` only for inspecting state. The first wait stays allowed,
+and child sessions are never
+affected: nested children have no completion wake and still need `subagent_wait` to collect their own
+work.
+
 ## Without a parent agent
 
 Hand bindings reach the extension through `PI_SUBAGENT_EXTENSION_BINDINGS`:

@@ -88,7 +88,7 @@ async function run({ steps, bindings, prompt = "Go.", extraEnv = {} }: RunOption
 		env: {
 			...process.env,
 			PI_CODING_AGENT_DIR: agentDir,
-			PI_SUBAGENT_EXTENSION_BINDINGS: JSON.stringify(bindings),
+			...(bindings === undefined ? {} : { PI_SUBAGENT_EXTENSION_BINDINGS: JSON.stringify(bindings) }),
 			PI_MOCK_TOOL_MARKER: markerPath,
 			...extraEnv,
 		},
@@ -285,4 +285,24 @@ const SCOPE = { "pi-subagents-extend/1": { permissions: { scope: ["src/**"] } } 
 	console.log("  ok   交接单提示（后台）经 context 进了模型上下文");
 }
 
-console.log("pi-subagents-extend mock 会话测试通过（6 项）");
+// 7. Main-session poll guard in a real pi session: the first wait runs and returns
+//    upstream's window_elapsed text; the model's retry is blocked with a reminder but
+//    the turn continues (no terminate), so the closing script step is still consumed.
+{
+	const run7 = await run({
+		steps: [
+			{ calls: [{ name: "subagent_wait", args: { timeoutMs: 1000 } }] },
+			{ calls: [{ name: "subagent_wait", args: { timeoutMs: 1000 } }] },
+			{ text: MARKER },
+		],
+		extraEnv: { PI_MOCK_TIMEOUT_MS: "60000" },
+	});
+	assert.deepEqual(run7.marker, ["subagent_wait"], "only the first wait executed; the retry was blocked");
+	assert.equal(run7.results.length, 2, "the blocked retry still produced a tool result");
+	assert.match(run7.results[1].text, /window_elapsed|end your turn/i, `the refusal explains the guard, got: ${run7.results[1].text}`);
+	assert.equal(run7.consumed, 3, "the blocked retry does not terminate the turn; the closing step runs");
+	assert.match(run7.assistantText, new RegExp(MARKER), "the main agent keeps control after the reminder");
+	console.log("  ok   主会话 window_elapsed 后的重复 subagent_wait 被拦并提醒，不终止主代理");
+}
+
+console.log("pi-subagents-extend mock 会话测试通过（7 项）");

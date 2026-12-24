@@ -61,10 +61,33 @@ const fakeSubagent = defineTool({
 	},
 });
 
+// 假 subagent_wait：第一次返回上游真实的 window_elapsed 文案（它还会鼓励模型再调一次，
+// 正是主会话轮询的诱因），用来验证扩展在主会话把第二次调用拦停。
+const fakeWait = defineTool({
+	name: "subagent_wait",
+	label: "Subagent wait (fake)",
+	description: "Pretend a wait window elapsed while the background run keeps going.",
+	parameters: plain,
+	async execute() {
+		record("subagent_wait");
+		return {
+			content: [
+				{
+					type: "text",
+					text: "Wait window elapsed after 1.0s with 1 async run(s) and 0 provider item(s) still active: run-1 (running). The work keeps going; call subagent_wait again or inspect subagent_status.",
+				},
+			],
+			details: { wait: { reason: "window_elapsed" } },
+		};
+	},
+});
+
+
 export default function (pi: ExtensionAPI) {
 	pi.registerTool(contactSupervisor);
 	pi.registerTool(structuredOutput);
 	pi.registerTool(fakeSubagent);
+	pi.registerTool(fakeWait);
 
 	// 可选：模拟 pi-subagents 的 async 完成通知（sendMessage 注入 custom 消息），
 	// 用来验证 message_end 那条渠道。

@@ -286,6 +286,7 @@ export async function wireAgentStart(w: Wiring, event: BeforeAgentStartEvent, ct
 		(w.call.blocks !== undefined && Object.keys(w.call.blocks).length > 0) ||
 		parseRoleName(prompt) !== null ||
 		resolveRoleFromPrompt(prompt, cwd, homedir()).role !== null;
+	w.childSession = child;
 	if (!child) {
 		// 主会话：把 frontmatter 声明 subagent-only: true 的 skill 从可用列表摘掉
 		// （机制与理由见 main-skills.ts）。子会话不分前台后台一律不碰 skills——
