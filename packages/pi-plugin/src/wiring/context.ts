@@ -90,6 +90,14 @@ export interface WiringState {
 	 * 所以不留「一切都拒绝、模型还在反复试」的软状态。
 	 */
 	stopped: boolean;
+	/**
+	 * before_agent_start 认出的会话身份：false = 主会话，true = 子会话，undefined = 尚未判定。
+	 * 主会话的后台子代理完成会自动唤醒，只有它需要拦截 subagent_wait 的轮询；子会话没有
+	 * 完成唤醒，仍要靠 subagent_wait 收自己的嵌套子代理。
+	 */
+	childSession: boolean | undefined;
+	/** 主会话的 subagent_wait 已经返回过 window_elapsed：再调 wait 就是轮询，直接拦停本轮。 */
+	mainWaitElapsed: boolean;
 	currentCtx: { cwd?: string; actions?: unknown; ui?: unknown } | undefined;
 	probe: Probe | undefined;
 	/**
@@ -150,6 +158,8 @@ export function createWiring(): Wiring {
 		writeDenyCounter: new DenyCounter(policy.maxWriteDenies, "write"),
 		allowedReads: 0,
 		stopped: false,
+		childSession: undefined,
+		mainWaitElapsed: false,
 		currentCtx: undefined,
 		probe: undefined,
 		dispatchReports: new Map<string, { reports: string[]; root: string }>(),

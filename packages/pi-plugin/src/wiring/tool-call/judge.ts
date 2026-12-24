@@ -94,6 +94,15 @@ export const RUNTIME_TOOLS = ["todo"];
 export const TASK_BRIEF_TOOL = "read_task_brief";
 
 /**
+ * 主会话里 subagent_wait 返回 window_elapsed 之后的再次等待。pi-subagents 的原结果会
+ * 鼓励模型「call subagent_wait again」，模型照做就变成每 2-3 分钟一轮的轮询；后台子代理
+ * 完成本来就会自动唤醒父会话，所以这里拦下这次调用并提醒主代理结束本轮（不 terminate，
+ * 主代理仍保有控制权）。
+ */
+export const MAIN_WAIT_REFUSAL =
+	"pi-subagents-extend: main-session subagent_wait is blocked after a window_elapsed result. The background run keeps going and its completion will wake this session automatically — do not call subagent_wait again; end your turn and wait for the wake. Use subagent_status only to inspect state.";
+
+/**
  * 只读类 bash 命令的参数路径可以指向、且无需再解释的系统目录：设备与系统信息，不是工具。
  *
  * 沙箱的读面仍是 `/`：node、rg、cargo 全在 /nix/store，收窄读根会一次打死所有命令。所以这一层
@@ -415,6 +424,11 @@ export const judgeToolCall = async ({
 		const ui = ctx.ui as { notify?: (m: string, t?: string) => void } | undefined;
 		ui?.notify?.(message, "warning");
 	};
+	// 主会话的等待轮询闸门：只在已经拿到 window_elapsed 之后再拦（第一次 wait 仍放行，
+	// 子会话完全不受影响）。带 terminate 让本轮直接结束，完成通知会重新唤醒会话。
+	if (event.toolName === "subagent_wait" && w.childSession === false && w.mainWaitElapsed) {
+		return { block: true, reason: MAIN_WAIT_REFUSAL };
+	}
 	// 派单预检与默认值补值先于范围判定：父会话常常根本没有 bindings（本层策略不激活），
 	// 而这两条判的是 pi-subagents 自己的解析与宿主工具面，跟本层策略激活与否无关。
 	// 补值不是拒绝，不进 deny 预算；预检的拒绝是配置冲突，只拒不计（放宽授权治不了它）。

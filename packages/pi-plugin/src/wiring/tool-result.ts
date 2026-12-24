@@ -28,6 +28,12 @@ export function textOf(value: unknown): string {
  */
 export function annotateToolResult(w: Wiring, event: ToolResultEvent): ToolResultEventResult | undefined {
 	const text = textOf(event.content);
+	// 主会话的等待闸门只认事实结果：window_elapsed 记住（下一次 wait 拦停）；
+	// 正常收集到结果（done/Outcome）后清掉，让以后的派单还能等一次。
+	if (event.toolName === "subagent_wait" && w.childSession === false) {
+		if (text.includes("Wait window elapsed")) w.mainWaitElapsed = true;
+		else if (text.includes("; done.") || text.includes("Outcome:")) w.mainWaitElapsed = false;
+	}
 	const isBash = event.toolName === "bash";
 	if (w.probe && isBash) w.probe.noteBashResult(text, event.toolCallId);
 	// bash 没开时命令根本没跑，别去解释它的结果。

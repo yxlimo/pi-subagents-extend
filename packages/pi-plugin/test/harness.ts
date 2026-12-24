@@ -404,6 +404,8 @@ const childRun = async (opts: { cwd: string; home: string; systemPrompt: string;
   return {
     call: async (tool: string, input?: Record<string, unknown>): Promise<Outcome> =>
       (await handlers.tool_call({ type: "tool_call", toolName: tool, input, toolCallId: "r1" }, ctx)) as Outcome,
+    result: async (tool: string, content: unknown, isError = false): Promise<unknown> =>
+      handlers.tool_result?.({ type: "tool_result", toolCallId: "r1", toolName: tool, input: {}, content, isError }, ctx),
     ui,
     tools,
     restore: () => {
